@@ -12,6 +12,9 @@
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
  *   skip_intros=0 | 1 | 2: start with the intros, at the title, or in a zone
  *   first_step=0..16: that zone, as a step of the campaign (D_8001232C in the decomp's game.c)
+ *   mouse_pilot=0 | 1: moving the mouse steers, like the directions (../psx/pad.c)
+ *   mouse_invert=0 | 1: with up and down swapped
+ *   mouse_speed=50..100: percent
  * and those of the controls (controls.c, ../psx/binds.c).
  *
  * Shown but not to be chosen, since the game cannot do them yet (platform.c): Hor+,
@@ -54,6 +57,9 @@ enum
     ID_JOYSTICK,
     ID_SKIP,
     ID_LEVEL,
+    ID_MOUSE,
+    ID_INVERT,
+    ID_SPEED,
     ID_UPDATE,
     ID_PLAY
 };
@@ -93,12 +99,15 @@ static int mode_count;
 
 static char ini_path[MAX_PATH];
 static char exe_dir[MAX_PATH];
+/* mouse_speed=, in percent */
+#define SLOWEST 50
+#define FASTEST 100
 #define DEFAULT_DISPLAY 2 /* Borderless */
 #define TITLE "Omega Boost"
 
 static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
-static HWND skip_box, level_box;
+static HWND skip_box, level_box, mouse_check, invert_check, speed_label, speed_bar, speed_text;
 static HWND version_text, update_button, play_button;
 static int starting; /* the game was started and its window is not there yet */
 static int updating; /* 1: looking for an update, 2: installing it */
@@ -223,7 +232,9 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "renderer=", 9) == 0 || strncmp(line, "scale=", 6) == 0 ||
                 strncmp(line, "dither=", 7) == 0 ||
                 strncmp(line, "vsync=", 6) == 0 || strncmp(line, "antialias=", 10) == 0 ||
-                strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "first_step=", 11) == 0)
+                strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "first_step=", 11) == 0 ||
+                strncmp(line, "mouse_pilot=", 12) == 0 || strncmp(line, "mouse_invert=", 13) == 0 ||
+                strncmp(line, "mouse_speed=", 12) == 0)
             {
                 continue;
             }
@@ -255,6 +266,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "antialias=%s\n", picked(antialias_box, antialias_keys));
     fprintf(f, "skip_intros=%s\nfirst_step=%s\n", picked(skip_box, skip_keys), picked(level_box, level_keys));
+    fprintf(f, "mouse_pilot=%d\nmouse_invert=%d\nmouse_speed=%d\n", checked(mouse_check), checked(invert_check),
+            (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0));
     fclose(f);
     return 1;
 }
@@ -295,6 +308,10 @@ static void update_enabled(void)
     int game = SendMessageA(skip_box, CB_GETCURSEL, 0, 0) == SKIP_TO_GAME;
 
     EnableWindow(level_box, game);
+    EnableWindow(invert_check, checked(mouse_check));
+    EnableWindow(speed_label, checked(mouse_check));
+    EnableWindow(speed_bar, checked(mouse_check));
+    EnableWindow(speed_text, checked(mouse_check));
     /* the software renderer draws at the PS1's own resolution */
     EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* not there yet, with any renderer */
@@ -305,6 +322,14 @@ static void update_enabled(void)
     EnableWindow(antialias_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* the software renderer paints through GDI, which cannot wait for the refresh */
     EnableWindow(vsync_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
+}
+
+static void show_speed(void)
+{
+    char text[16];
+
+    snprintf(text, sizeof(text), "%d%%", (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0));
+    SetWindowTextA(speed_text, text);
 }
 
 /* Choosing Hor+ goes back to what there was. */
@@ -408,6 +433,16 @@ static void fill_controls(void)
 
     fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros", "0");
     fill_box(level_box, level_names, level_keys, LEVELS, "first_step", "1");
+    ini_get("mouse_pilot", value, sizeof(value));
+    SendMessageA(mouse_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
+    ini_get("mouse_invert", value, sizeof(value));
+    SendMessageA(invert_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* and this */
+    ini_get("mouse_speed", value, sizeof(value));
+    SendMessageA(speed_bar, TBM_SETRANGE, FALSE, MAKELPARAM(SLOWEST, FASTEST));
+    SendMessageA(speed_bar, TBM_SETTICFREQ, 10, 0);
+    SendMessageA(speed_bar, TBM_SETPAGESIZE, 0, 10);
+    SendMessageA(speed_bar, TBM_SETPOS, TRUE, value[0] != 0 ? atoi(value) : FASTEST); /* it keeps to its range */
+    show_speed();
     update_enabled();
 }
 
@@ -626,7 +661,7 @@ static HWND add(HWND parent, const char *cls, const char *text, DWORD style, int
 }
 
 #define WIDTH   500
-#define HEIGHT  540
+#define HEIGHT  604
 #define GROUP_W (WIDTH - 24)
 
 static void create_controls(HWND hwnd)
@@ -665,7 +700,7 @@ static void create_controls(HWND hwnd)
     vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 190, y + 2, 100, 20, ID_VSYNC);
     dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 356, y + 2, 100, 20, ID_DITHER);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, GROUP_W, 128, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, GROUP_W, 192, 0);
     add(hwnd, "STATIC", "Controls", SS_LEFT, lx, 390, 90, 20, 0);
     add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 174, 25, ID_KEYS);
     add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 182, 385, 174, 25, ID_JOYSTICK);
@@ -673,10 +708,15 @@ static void create_controls(HWND hwnd)
     skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 200, ID_SKIP);
     add(hwnd, "STATIC", "Zone", SS_LEFT, lx, 458, 90, 20, 0);
     level_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_LEVEL);
+    mouse_check = add(hwnd, "BUTTON", "Pilot Omega Boost with Mouse", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 488, 210, 20, ID_MOUSE);
+    invert_check = add(hwnd, "BUTTON", "Invert Mouse Controls", BS_AUTOCHECKBOX | WS_TABSTOP, 260, 488, 200, 20, ID_INVERT);
+    speed_label = add(hwnd, "STATIC", "Mouse Speed", SS_LEFT, lx, 518, 90, 20, 0);
+    speed_bar = add(hwnd, TRACKBAR_CLASSA, "", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, cx - 8, 514, cw - 40, 30, ID_SPEED);
+    speed_text = add(hwnd, "STATIC", "", SS_RIGHT, cx + cw - 44, 518, 44, 20, 0);
 
-    version_text = add(hwnd, "STATIC", PORT_VERSION, SS_LEFT | SS_NOPREFIX, 14, 510, 200, 18, 0);
-    update_button = add(hwnd, "BUTTON", "Update", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, 500, 90, 28, ID_UPDATE);
-    play_button = add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 102, 500, 90, 28, ID_PLAY);
+    version_text = add(hwnd, "STATIC", PORT_VERSION, SS_LEFT | SS_NOPREFIX, 14, 574, 200, 18, 0);
+    update_button = add(hwnd, "BUTTON", "Update", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, 564, 90, 28, ID_UPDATE);
+    play_button = add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 102, 564, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -717,6 +757,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         update_enabled();
                     }
                     break;
+                case ID_MOUSE:
+                    update_enabled();
+                    break;
                 case ID_KEYS:
                 case ID_JOYSTICK:
                     controls_window(hwnd, LOWORD(wp) == ID_KEYS ? DEV_KEYS : DEV_JOY, ini_path, ui_font, dpi);
@@ -733,6 +776,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     DestroyWindow(hwnd);
                     break;
             }
+            return 0;
+        case WM_HSCROLL:
+            show_speed();
             return 0;
         case WM_UPDATE:
             on_update(hwnd, (int)wp, (int)lp);

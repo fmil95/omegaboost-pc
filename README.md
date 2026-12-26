@@ -15,7 +15,7 @@ included here.
   one that draws at high resolutions, with antialiasing.
 - Fullscreen, borderless or in a window, in 4:3 (`pillarbox=0` in `omegaboost.ini` stretches
   it), from the launcher, which also has the controls
-  (keyboard, mouse buttons and XInput controllers).
+  (keyboard, mouse buttons and XInput controllers). The mouse can pilot too.
 - The launcher shows Hor+, 60 FPS, bilinear scaling and filtering and Stable 3D, but they
   cannot be chosen: the game does not have them yet.
 

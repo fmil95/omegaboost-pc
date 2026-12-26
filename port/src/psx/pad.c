@@ -152,10 +152,132 @@ void psx_pad_wheel(int notches)
     }
 }
 
-/* The game says that it is in a stage, once a frame: Escape pauses there. */
-void psx_playing(void)
+/* ---- piloting with the mouse (mouse_pilot=1, mouse_invert=, mouse_speed=) ------------------------------------- */
+
+/* What the mouse moved tilts the left stick, as far as it goes for a fast move. The
+ * game has each tilt for one frame, and what that did not use up is for the next
+ * ones, so that how far the ship turns is how far the mouse moved. */
+#define TILT_STEP 16  /* the game rounds a stick down to these */
+#define FULL_TILT 112
+#define MIN_TILT  48  /* and takes less than this for one at rest */
+#define TILT      5  /* for one step of the mouse, with mouse_speed=100 */
+#define MOST_LEFT (FULL_TILT * 8) /* what is left turns the ship for 8 frames at most */
+#define TAP_BLANKS 10 /* a direction tapped twice in this time dodges, on a pad without sticks */
+
+static CRITICAL_SECTION mouse_lock;
+static int mouse_pilot = -1, mouse_invert, mouse_speed;
+static int mouse_x, mouse_y; /* moved and not used yet, in hundredths of a tilt */
+static int tilt_x, tilt_y;   /* what the game's next frame has */
+static volatile unsigned piloting_at; /* when a frame of a stage last ran, not paused, or 0 */
+static volatile unsigned direction_at; /* when a direction was last held, or 0 */
+
+/* called before the window and the game start */
+void psx_pad_init(void)
 {
-    playing_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
+    InitializeCriticalSection(&mouse_lock);
+    mouse_pilot = psx_setting("mouse_pilot", 0) != 0;
+    mouse_invert = psx_setting("mouse_invert", 0) != 0;
+    mouse_speed = psx_setting("mouse_speed", 100);
+    mouse_speed = mouse_speed < 1 ? 1 : mouse_speed > 1000 ? 1000 : mouse_speed;
+}
+
+int psx_pad_mouse_pilot(void)
+{
+    return mouse_pilot > 0;
+}
+
+int psx_pad_piloting(void)
+{
+    return mouse_pilot > 0 && piloting_at != 0 && psx_vblank_count - piloting_at < 10;
+}
+
+static int within(int v, int most)
+{
+    return v < -most ? -most : v > most ? most : v;
+}
+
+/* The mouse moved: right and down are positive. */
+void psx_pad_move(int x, int y)
+{
+    if (!psx_pad_piloting())
+    {
+        return;
+    }
+    if (mouse_invert)
+    {
+        y = -y;
+    }
+    EnterCriticalSection(&mouse_lock);
+    mouse_x = within(mouse_x + within(x, 10000) * TILT * mouse_speed, MOST_LEFT * 100);
+    mouse_y = within(mouse_y + within(y, 10000) * TILT * mouse_speed, MOST_LEFT * 100);
+    LeaveCriticalSection(&mouse_lock);
+}
+
+static void forget_mouse(void)
+{
+    EnterCriticalSection(&mouse_lock);
+    mouse_x = mouse_y = tilt_x = tilt_y = 0;
+    LeaveCriticalSection(&mouse_lock);
+}
+
+static int round_tilt(int v)
+{
+    return (v + (v < 0 ? -TILT_STEP / 2 : TILT_STEP / 2)) / TILT_STEP * TILT_STEP;
+}
+
+/* The stick for the next frame, at each blank until the game has it. 0 when it is at rest. */
+static int tilt_stick(u_char *x, u_char *y)
+{
+    int most, tilted;
+
+    EnterCriticalSection(&mouse_lock);
+    tilt_x = mouse_x / 100;
+    tilt_y = mouse_y / 100;
+    most = max(abs(tilt_x), abs(tilt_y));
+    if (most < MIN_TILT / 2)
+    {
+        tilt_x = tilt_y = 0; /* until there is more */
+    }
+    else if (most < MIN_TILT || most > FULL_TILT)
+    { /* the same way, by what the game sees */
+        int to = most < MIN_TILT ? MIN_TILT : FULL_TILT;
+
+        tilt_x = tilt_x * to / most;
+        tilt_y = tilt_y * to / most;
+    }
+    /* what the rounding adds or leaves is made up for in the next frames */
+    tilt_x = round_tilt(tilt_x);
+    tilt_y = round_tilt(tilt_y);
+    *x = (u_char)(128 + tilt_x);
+    *y = (u_char)(128 + tilt_y);
+    tilted = tilt_x != 0 || tilt_y != 0;
+    LeaveCriticalSection(&mouse_lock);
+    return tilted;
+}
+
+/* The game says that it is in a stage, once a frame, after it read the pad: Escape
+ * pauses there and the mouse pilots, unless it is paused. */
+void psx_playing(int paused)
+{
+    unsigned now = psx_vblank_count != 0 ? psx_vblank_count : 1;
+
+    playing_at = now;
+    if (mouse_pilot <= 0)
+    {
+        return;
+    }
+    if (paused)
+    {
+        piloting_at = 0;
+        forget_mouse();
+        return;
+    }
+    piloting_at = now;
+    EnterCriticalSection(&mouse_lock);
+    mouse_x -= tilt_x * 100;
+    mouse_y -= tilt_y * 100;
+    tilt_x = tilt_y = 0;
+    LeaveCriticalSection(&mouse_lock);
 }
 
 /* The main menu asks this each frame: Escape twice closes the game. Returns
@@ -199,6 +321,7 @@ void psx_pad_release(void)
     {
         release(i);
     }
+    forget_mouse();
 }
 
 /* platform.c passes left and right Shift and Ctrl apart */
@@ -325,7 +448,12 @@ static unsigned bound_buttons(int player)
 
 /* Scripted input for testing: OMEGABOOST_INPUT="900+10=START,1500+5=CROSS"
  * holds START on pad 1 from vertical blank 900 for 10 blanks, and so on.
- * Pad 2's are written 2START; a script with any plugs pad 2 in. */
+ * Pad 2's are written 2START; a script with any plugs pad 2 in. MRIGHT and so on
+ * move the mouse by 4 at each blank. */
+#define MOUSE_RIGHT 0x10000
+#define MOUSE_LEFT  0x20000
+#define MOUSE_DOWN  0x40000
+#define MOUSE_UP    0x80000
 static const struct
 {
     const char *name;
@@ -334,7 +462,8 @@ static const struct
     {"SELECT", PAD_SELECT}, {"START", PAD_START},       {"UP", PAD_UP},         {"RIGHT", PAD_RIGHT},
     {"DOWN", PAD_DOWN},     {"LEFT", PAD_LEFT},         {"L2", PAD_L2},         {"R2", PAD_R2},
     {"L1", PAD_L1},         {"R1", PAD_R1},             {"TRIANGLE", PAD_TRIANGLE}, {"CIRCLE", PAD_CIRCLE},
-    {"CROSS", PAD_CROSS},   {"SQUARE", PAD_SQUARE},
+    {"CROSS", PAD_CROSS},   {"SQUARE", PAD_SQUARE},     {"MRIGHT", MOUSE_RIGHT}, {"MLEFT", MOUSE_LEFT},
+    {"MDOWN", MOUSE_DOWN},  {"MUP", MOUSE_UP},
 };
 
 static unsigned scripted_buttons(int port, int *plugged)
@@ -441,6 +570,34 @@ int PadSetActAlign(int port, unsigned char *data)
 
 /* ---- the buffers ------------------------------------------------------------ */
 
+/* The mouse is the left stick while it moves. The directions of the D-pad go before it,
+ * and are a pad's without sticks: only there does tapping one twice dodge. */
+static void pilot(u_char *b, unsigned bits, int there)
+{
+    u_char x, y;
+
+    if (bits & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT))
+    {
+        direction_at = psx_vblank_count != 0 ? psx_vblank_count : 1;
+    }
+    if (direction_at != 0 && psx_vblank_count - direction_at < TAP_BLANKS)
+    {
+        forget_mouse();
+        b[1] = 0x41;
+        return;
+    }
+    if (tilt_stick(&x, &y))
+    {
+        if (!there)
+        {
+            b[4] = b[5] = 128;
+        }
+        b[1] = 0x73;
+        b[6] = x;
+        b[7] = y;
+    }
+}
+
 /* Hardware thread, each vertical blank. */
 void psx_pad_vblank(void)
 {
@@ -476,6 +633,15 @@ void psx_pad_vblank(void)
         if (there)
         {
             read_sticks(port, c, &b[4]);
+        }
+        if (bits & (MOUSE_RIGHT | MOUSE_LEFT | MOUSE_DOWN | MOUSE_UP))
+        {
+            psx_pad_move((bits & MOUSE_RIGHT ? 4 : 0) - (bits & MOUSE_LEFT ? 4 : 0),
+                         (bits & MOUSE_DOWN ? 4 : 0) - (bits & MOUSE_UP ? 4 : 0));
+        }
+        if (port == 0 && psx_pad_piloting())
+        {
+            pilot(b, bits, there);
         }
         b[2] = (u_char)~bits;
         b[3] = (u_char)(~bits >> 8);

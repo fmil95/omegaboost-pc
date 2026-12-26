@@ -460,6 +460,58 @@ static void hold_pointer(HWND hwnd, int on)
     }
 }
 
+/* In a window that is so only while the mouse pilots: then it would leave it. */
+static void hold_in_window(HWND hwnd)
+{
+    static int held;
+    int hold = psx_pad_piloting() && GetForegroundWindow() == hwnd;
+    RECT rc;
+
+    if (display_mode != DISPLAY_WINDOWED || (!hold && !held))
+    {
+        return;
+    }
+    held = hold;
+    if (hold && GetClientRect(hwnd, &rc))
+    {
+        MapWindowPoints(hwnd, NULL, (POINT *)&rc, 2);
+        ClipCursor(&rc);
+    }
+    else
+    {
+        ClipCursor(NULL);
+    }
+}
+
+/* How far the mouse moved, whether or not the pointer can. */
+static void raw_mouse(HRAWINPUT h)
+{
+    static LONG last_x, last_y;
+    static int known;
+    RAWINPUT in;
+    UINT size = sizeof(in);
+    const RAWMOUSE *m = &in.data.mouse;
+
+    if (GetRawInputData(h, RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1 || in.header.dwType != RIM_TYPEMOUSE)
+    {
+        return;
+    }
+    if (!(m->usFlags & MOUSE_MOVE_ABSOLUTE))
+    {
+        psx_pad_move(m->lLastX, m->lLastY);
+        return;
+    }
+    /* a remote desktop or a tablet: the place on a screen of 65536 x 65536 */
+    if (known)
+    {
+        psx_pad_move((m->lLastX - last_x) * GetSystemMetrics(SM_CXSCREEN) / 65536,
+                     (m->lLastY - last_y) * GetSystemMetrics(SM_CYSCREEN) / 65536);
+    }
+    known = 1;
+    last_x = m->lLastX;
+    last_y = m->lLastY;
+}
+
 static void pad_mouse(HWND hwnd, int button, int down, WPARAM held)
 {
     if (down)
@@ -542,7 +594,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case WM_SETCURSOR:
-            if (display_mode != DISPLAY_WINDOWED && LOWORD(lp) == HTCLIENT)
+            if ((display_mode != DISPLAY_WINDOWED || psx_pad_piloting()) && LOWORD(lp) == HTCLIENT)
             {
                 SetCursor(NULL);
                 return TRUE;
@@ -596,6 +648,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 psx_pad_mouse(VK_XBUTTON2, 0);
             }
             return 0;
+        case WM_INPUT:
+            raw_mouse((HRAWINPUT)lp);
+            hold_in_window(hwnd);
+            break; /* DefWindowProc frees it */
         case WM_MOUSEWHEEL:
         {
             static int turned; /* fine wheels send parts of a notch */
@@ -614,6 +670,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_KILLFOCUS:
             hold_pointer(hwnd, 0);
             psx_pad_release();
+            hold_in_window(hwnd);
             break;
         case WM_PAINT:
         {
@@ -691,6 +748,16 @@ static void create_window(void)
     }
     window = CreateWindowExA(0, "OmegaBoostPC", GAME_TITLE, style, x, y, rc.right - rc.left, rc.bottom - rc.top, NULL,
                              NULL, wc.hInstance, NULL);
+    if (psx_pad_mouse_pilot())
+    {
+        RAWINPUTDEVICE mouse = {1, 2, 0, NULL}; /* generic desktop, mouse; while the game has the focus */
+
+        mouse.hwndTarget = window;
+        if (!RegisterRawInputDevices(&mouse, 1, sizeof(mouse)))
+        {
+            psx_log("mouse: no raw input (error %lu)\n", GetLastError());
+        }
+    }
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
 
@@ -1302,6 +1369,7 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
     SetUnhandledExceptionFilter(crash_handler);
     SetProcessDPIAware(); /* sizes are in real pixels: the resolution chosen is the one shown */
     load_config(argc, argv);
+    psx_pad_init();
     /* Not there yet for this game, whatever omegaboost.ini says: the launcher does not let them be chosen */
     horplus = 0;
     psx_opt_bilinear = psx_opt_filter = 0;

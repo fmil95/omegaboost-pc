@@ -34,8 +34,9 @@ PSXAPI void psx_spu_transfer(int to_game, void *ram, unsigned int size, unsigned
 /* The number after `key=` in omegaboost.ini, or `fallback`. */
 PSXAPI int psx_setting(const char *key, int fallback);
 
-/* For each frame of a stage: Escape pauses there (pad.c). */
-PSXAPI void psx_playing(void);
+/* For each frame of a stage, after reading the pad: Escape pauses there, and the mouse can
+ * pilot, unless it is paused (pad.c). */
+PSXAPI void psx_playing(int paused);
 /* For each frame of the main menu: Escape twice closes the game. Whether it
  * waits for the second time. */
 PSXAPI int psx_menu_quit(void);
