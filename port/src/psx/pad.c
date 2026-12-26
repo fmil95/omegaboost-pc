@@ -160,24 +160,33 @@ void psx_pad_wheel(int notches)
 #define TILT_STEP 16  /* the game rounds a stick down to these */
 #define FULL_TILT 112
 #define MIN_TILT  48  /* and takes less than this for one at rest */
-#define TILT      5  /* for one step of the mouse, with mouse_speed=100 */
+#define TILT      5  /* for one step of the mouse, with mouse_speed=10.0 */
 #define MOST_LEFT (FULL_TILT * 8) /* what is left turns the ship for 8 frames at most */
+#define PULL      60 /* steps of the mouse towards the player that stop the ship */
+#define PULL_LEAK 2  /* at each blank it takes back this many: slow aiming does not count */
 #define TAP_BLANKS 10 /* a direction tapped twice in this time dodges, on a pad without sticks */
 
 static CRITICAL_SECTION mouse_lock;
-static int mouse_pilot = -1, mouse_invert, mouse_speed;
+static int mouse_pilot = -1, mouse_invert;
+static int mouse_speed; /* in hundredths of the fastest */
 static int mouse_x, mouse_y; /* moved and not used yet, in hundredths of a tilt */
 static int tilt_x, tilt_y;   /* what the game's next frame has */
-static volatile unsigned piloting_at; /* when a frame of a stage last ran, not paused, or 0 */
+static volatile unsigned flying_at; /* when a frame of a stage last ran, not paused, or 0 */
+static volatile int pulled; /* how far the mouse came down with its right button held */
+static int braking;         /* and that was far enough */
 static volatile unsigned direction_at; /* when a direction was last held, or 0 */
 
 /* called before the window and the game start */
 void psx_pad_init(void)
 {
+    double speed;
+
     InitializeCriticalSection(&mouse_lock);
     mouse_pilot = psx_setting("mouse_pilot", 0) != 0;
     mouse_invert = psx_setting("mouse_invert", 0) != 0;
-    mouse_speed = psx_setting("mouse_speed", 100);
+    speed = psx_setting_number("mouse_speed", 10);
+    /* over 10 it is a percentage, from an older launcher */
+    mouse_speed = (int)((speed > 10 ? speed : speed * 10) + 0.5);
     mouse_speed = mouse_speed < 1 ? 1 : mouse_speed > 1000 ? 1000 : mouse_speed;
 }
 
@@ -186,9 +195,14 @@ int psx_pad_mouse_pilot(void)
     return mouse_pilot > 0;
 }
 
+static int flying(void)
+{
+    return flying_at != 0 && psx_vblank_count - flying_at < 10;
+}
+
 int psx_pad_piloting(void)
 {
-    return mouse_pilot > 0 && piloting_at != 0 && psx_vblank_count - piloting_at < 10;
+    return mouse_pilot > 0 && flying();
 }
 
 static int within(int v, int most)
@@ -203,9 +217,10 @@ void psx_pad_move(int x, int y)
     {
         return;
     }
-    if (mouse_invert)
+    pulled = held[VK_RBUTTON] || quick[VK_RBUTTON] > 0 ? within(max(pulled + within(y, 10000), 0), PULL) : 0;
+    if (!mouse_invert)
     {
-        y = -y;
+        y = -y; /* the game's own stick is an aircraft's: up is down */
     }
     EnterCriticalSection(&mouse_lock);
     mouse_x = within(mouse_x + within(x, 10000) * TILT * mouse_speed, MOST_LEFT * 100);
@@ -234,7 +249,7 @@ static int tilt_stick(u_char *x, u_char *y)
     tilt_x = mouse_x / 100;
     tilt_y = mouse_y / 100;
     most = max(abs(tilt_x), abs(tilt_y));
-    if (most < MIN_TILT / 2)
+    if (most <= MIN_TILT / 2)
     {
         tilt_x = tilt_y = 0; /* until there is more */
     }
@@ -262,17 +277,16 @@ void psx_playing(int paused)
     unsigned now = psx_vblank_count != 0 ? psx_vblank_count : 1;
 
     playing_at = now;
+    flying_at = paused ? 0 : now;
     if (mouse_pilot <= 0)
     {
         return;
     }
     if (paused)
     {
-        piloting_at = 0;
         forget_mouse();
         return;
     }
-    piloting_at = now;
     EnterCriticalSection(&mouse_lock);
     mouse_x -= tilt_x * 100;
     mouse_y -= tilt_y * 100;
@@ -446,10 +460,48 @@ static unsigned bound_buttons(int player)
     return bits;
 }
 
+/* The right mouse button with a down key, or with the mouse moved down, is the stop
+ * button as well, in a stage. It ends with either key, or when the mouse moves back up. */
+static unsigned brake(unsigned bits)
+{
+    int i, down = 0;
+
+    if (!flying() || !(held[VK_RBUTTON] || quick[VK_RBUTTON] > 0))
+    {
+        pulled = braking = 0;
+        return bits;
+    }
+    for (i = 0; i < num_binds; i++)
+    {
+        int in = binds[i].input;
+
+        down |= binds[i].player == 0 && button_bits[binds[i].action] == PAD_DOWN && in < KEY_INPUTS &&
+                (held[in] || quick[in] > 0);
+    }
+    if (pulled >= PULL)
+    {
+        braking = 1;
+    }
+    else if (pulled == 0)
+    {
+        braking = 0;
+    }
+    else if (!braking)
+    {
+        pulled = max(pulled - PULL_LEAK, 0);
+    }
+    if (down)
+    {
+        bits &= ~PAD_DOWN; /* it does not turn the ship meanwhile */
+    }
+    return down || braking ? bits | PAD_R1 : bits;
+}
+
 /* Scripted input for testing: OMEGABOOST_INPUT="900+10=START,1500+5=CROSS"
  * holds START on pad 1 from vertical blank 900 for 10 blanks, and so on.
  * Pad 2's are written 2START; a script with any plugs pad 2 in. MRIGHT and so on
- * move the mouse by 4 at each blank. */
+ * move the mouse by 4 at each blank, and #83 is a key or a mouse button by its number
+ * in binds.h. */
 #define MOUSE_RIGHT 0x10000
 #define MOUSE_LEFT  0x20000
 #define MOUSE_DOWN  0x40000
@@ -505,6 +557,11 @@ static unsigned scripted_buttons(int port, int *plugged)
             *plugged = 1;
         }
         n = strcspn(p, ",");
+        i = *p == '#' ? atoi(p + 1) : 0;
+        if (i > 0 && i < KEY_INPUTS && psx_vblank_count >= at && psx_vblank_count < at + len)
+        {
+            quick[i] = 1;
+        }
         for (i = 0; i < (int)(sizeof(button_names) / sizeof(button_names[0])); i++)
         {
             if (pad == port && strlen(button_names[i].name) == n && _strnicmp(p, button_names[i].name, n) == 0 &&
@@ -624,7 +681,8 @@ void psx_pad_vblank(void)
             vibrate(port, c);
         }
         b[1] = there ? 0x73 : 0x41;
-        bits = bound_buttons(port) | scripted_buttons(port, &plugged);
+        bits = scripted_buttons(port, &plugged);
+        bits |= bound_buttons(port);
         if (!there && !plugged)
         {
             b[0] = 0xFF;
@@ -638,6 +696,10 @@ void psx_pad_vblank(void)
         {
             psx_pad_move((bits & MOUSE_RIGHT ? 4 : 0) - (bits & MOUSE_LEFT ? 4 : 0),
                          (bits & MOUSE_DOWN ? 4 : 0) - (bits & MOUSE_UP ? 4 : 0));
+        }
+        if (port == 0)
+        {
+            bits = brake(bits);
         }
         if (port == 0 && psx_pad_piloting())
         {

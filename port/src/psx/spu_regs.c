@@ -19,7 +19,7 @@ enum
 {
     V_LEFT, V_RIGHT, V_PITCH, V_START, V_ATTACK, V_RELEASE, V_LEVEL, V_REPEAT,
     MAIN_L = 0xC0, MAIN_R, REV_L, REV_R, ON_LO, ON_HI, OFF_LO, OFF_HI,
-    NOISE_LO = 0xCB, NOISE_HI, REV_ON_LO, REV_ON_HI,
+    NOISE_LO = 0xCA, NOISE_HI, REV_ON_LO, REV_ON_HI,
     REV_START = 0xD1, CONTROL = 0xD5, CD_L = 0xD8, CD_R, NOW_L = 0xDC, NOW_R, REVERB = 0xE0,
     REGS = 0x100
 };
@@ -142,6 +142,7 @@ void psx_spu_read_back(void)
     {
         return;
     }
+    psx_spu_sync(); /* the keys that the game wrote just now: the driver writes its own over them */
     for (i = 0; i < SPU_VOICES; i++)
     {
         regs[i * 8 + V_LEVEL] = (uint16_t)spu_voice_level(i);

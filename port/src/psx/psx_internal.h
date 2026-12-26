@@ -214,6 +214,7 @@ void psx_pad_mouse(int button, int down); /* VK_LBUTTON and so on */
 const char *psx_ini_path(void); /* omegaboost.ini */
 void psx_pad_wheel(int notches);
 void psx_pad_init(void);
+double psx_setting_number(const char *key, double fallback);
 void psx_pad_move(int x, int y);
 int psx_pad_mouse_pilot(void); /* mouse_pilot=1 */
 int psx_pad_piloting(void);    /* and it does now: in a stage, not paused */

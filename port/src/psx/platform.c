@@ -406,12 +406,12 @@ const char *psx_ini_path(void)
     return path;
 }
 
-PSXAPI int psx_setting(const char *key, int fallback)
+double psx_setting_number(const char *key, double fallback)
 {
     char path[MAX_PATH];
     char line[1024];
     size_t n = strlen(key);
-    int value = fallback;
+    double value = fallback;
     FILE *f;
 
     snprintf(path, sizeof(path), "%somegaboost.ini", base_dir);
@@ -424,11 +424,16 @@ PSXAPI int psx_setting(const char *key, int fallback)
     {
         if (strncmp(line, key, n) == 0 && line[n] == '=')
         {
-            value = atoi(line + n + 1);
+            value = atof(line + n + 1);
         }
     }
     fclose(f);
     return value;
+}
+
+PSXAPI int psx_setting(const char *key, int fallback)
+{
+    return (int)psx_setting_number(key, fallback);
 }
 
 static void pad_key(WPARAM vk, LPARAM lp, int down)

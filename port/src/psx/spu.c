@@ -17,6 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "psx_internal.h"
@@ -56,6 +57,7 @@ typedef struct
     int phase;
     int32_t level;
     int32_t env_counter;
+    int fresh; /* keyed on, and no sample of it rendered yet */
 } Voice;
 
 static CRITICAL_SECTION lock;
@@ -426,6 +428,61 @@ static int32_t sample_at(const Voice *v, int k)
     return k >= 0 ? v->block[k] : v->hist[3 + k];
 }
 
+/* ---- limiter ---- */
+
+/* Many loud effects at once add up to more than 16 bits hold, and cutting off
+ * the peaks crackles. Instead the whole mix is turned down around such a peak,
+ * starting before it (the output is LIMIT_AHEAD samples, 1.5 ms, behind) and
+ * back up over about a fifth of a second. Below LIMIT_PEAK nothing changes. */
+#define LIMIT_AHEAD   64
+#define LIMIT_PEAK    32000.0f
+#define LIMIT_RELEASE (1.0f / 8820)
+
+static int32_t lim_l[LIMIT_AHEAD], lim_r[LIMIT_AHEAD];
+static float lim_need[LIMIT_AHEAD]; /* the gain that each of those samples needs */
+static float lim_hold[LIMIT_AHEAD]; /* the lowest of them at each step; the output's gain is the average */
+static float lim_gain = 1;
+static int lim_at, lim_ready;
+
+static void limit(int32_t l, int32_t r, int16_t *out)
+{
+    int32_t peak = abs(l) > abs(r) ? abs(l) : abs(r);
+    float gain = lim_gain + LIMIT_RELEASE, sum = 0;
+    int i;
+
+    if (!lim_ready)
+    {
+        for (i = 0; i < LIMIT_AHEAD; i++)
+        {
+            lim_need[i] = lim_hold[i] = 1;
+        }
+        lim_ready = 1;
+    }
+    lim_l[lim_at] = l;
+    lim_r[lim_at] = r;
+    lim_need[lim_at] = peak > LIMIT_PEAK ? LIMIT_PEAK / peak : 1;
+    if (gain > 1)
+    {
+        gain = 1;
+    }
+    for (i = 0; i < LIMIT_AHEAD; i++)
+    {
+        if (lim_need[i] < gain)
+        {
+            gain = lim_need[i];
+        }
+    }
+    lim_gain = lim_hold[lim_at] = gain;
+    for (i = 0; i < LIMIT_AHEAD; i++)
+    {
+        sum += lim_hold[i];
+    }
+    lim_at = (lim_at + 1) % LIMIT_AHEAD; /* the oldest: the one to play */
+    gain = sum / LIMIT_AHEAD;
+    out[0] = clamp16((int32_t)(lim_l[lim_at] * gain));
+    out[1] = clamp16((int32_t)(lim_r[lim_at] * gain));
+}
+
 /* Renders `frames` stereo frames at 44100 Hz (audio thread). */
 void spu_render(int16_t *out, int frames)
 {
@@ -452,6 +509,7 @@ void spu_render(int16_t *out, int frames)
              * by bits 4..11 of the pitch counter, as the SPU does */
             idx = v->counter >> 12;
             g = (v->counter >> 4) & 0xFF;
+            v->fresh = 0;
             s = (gauss[0x0FF - g] * sample_at(v, idx - 3)) >> 15;
             s += (gauss[0x1FF - g] * sample_at(v, idx - 2)) >> 15;
             s += (gauss[0x100 + g] * sample_at(v, idx - 1)) >> 15;
@@ -531,8 +589,7 @@ void spu_render(int16_t *out, int frames)
             }
         }
 
-        out[f * 2 + 0] = clamp16(l * master_l >> 14);
-        out[f * 2 + 1] = clamp16(r * master_r >> 14);
+        limit((int32_t)((int64_t)l * master_l >> 14), (int32_t)((int64_t)r * master_r >> 14), &out[f * 2]);
     }
     UNLOCK();
 }
@@ -604,6 +661,7 @@ void spu_voice_key_on(int v)
     p->level = 0;
     p->env_counter = 0;
     p->phase = ENV_ATTACK;
+    p->fresh = 1;
     decode_block(p);
     UNLOCK();
 }
@@ -624,9 +682,16 @@ int spu_voice_active(int v)
     return v >= 0 && v < SPU_VOICES && voices[v].phase != ENV_OFF;
 }
 
+/* Audio is rendered in blocks, so a voice can wait for its first sample past the
+ * next vertical blank. The console's would be sounding by then; at level 0 the
+ * game would take it for a finished one and give it to another sound. */
 int spu_voice_level(int v)
 {
-    return v >= 0 && v < SPU_VOICES ? voices[v].level : 0;
+    if (v < 0 || v >= SPU_VOICES)
+    {
+        return 0;
+    }
+    return voices[v].fresh && voices[v].phase == ENV_ATTACK ? 0x7FFF : voices[v].level;
 }
 
 void spu_set_master_volume(int16_t l, int16_t r)

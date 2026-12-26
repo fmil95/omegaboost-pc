@@ -13,8 +13,8 @@
  *   skip_intros=0 | 1 | 2: start with the intros, at the title, or in a zone
  *   first_step=0..16: that zone, as a step of the campaign (D_8001232C in the decomp's game.c)
  *   mouse_pilot=0 | 1: moving the mouse steers, like the directions (../psx/pad.c)
- *   mouse_invert=0 | 1: with up and down swapped
- *   mouse_speed=50..100: percent
+ *   mouse_invert=0 | 1: moving it up turns the ship down
+ *   mouse_speed=5.0..10.0
  * and those of the controls (controls.c, ../psx/binds.c).
  *
  * Shown but not to be chosen, since the game cannot do them yet (platform.c): Hor+,
@@ -99,7 +99,7 @@ static int mode_count;
 
 static char ini_path[MAX_PATH];
 static char exe_dir[MAX_PATH];
-/* mouse_speed=, in percent */
+/* mouse_speed=, in tenths */
 #define SLOWEST 50
 #define FASTEST 100
 #define DEFAULT_DISPLAY 2 /* Borderless */
@@ -221,6 +221,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     static char text[64 * 1024];
     char line[1024];
     size_t len = 0;
+    int speed = (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0);
     FILE *f = fopen(ini_path, "r");
 
     text[0] = 0;
@@ -266,8 +267,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "antialias=%s\n", picked(antialias_box, antialias_keys));
     fprintf(f, "skip_intros=%s\nfirst_step=%s\n", picked(skip_box, skip_keys), picked(level_box, level_keys));
-    fprintf(f, "mouse_pilot=%d\nmouse_invert=%d\nmouse_speed=%d\n", checked(mouse_check), checked(invert_check),
-            (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0));
+    fprintf(f, "mouse_pilot=%d\nmouse_invert=%d\nmouse_speed=%d.%d\n", checked(mouse_check), checked(invert_check),
+            speed / 10, speed % 10);
     fclose(f);
     return 1;
 }
@@ -324,11 +325,20 @@ static void update_enabled(void)
     EnableWindow(vsync_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
 }
 
+/* In an older file it is a percentage: 50 to 100, which is the same as 5.0 to 10.0. */
+static int speed_tenths(const char *value)
+{
+    double v = atof(value);
+
+    return (int)((v > 10 ? v : v * 10) + 0.5);
+}
+
 static void show_speed(void)
 {
     char text[16];
+    int speed = (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0);
 
-    snprintf(text, sizeof(text), "%d%%", (int)SendMessageA(speed_bar, TBM_GETPOS, 0, 0));
+    snprintf(text, sizeof(text), "%d.%d", speed / 10, speed % 10);
     SetWindowTextA(speed_text, text);
 }
 
@@ -441,7 +451,7 @@ static void fill_controls(void)
     SendMessageA(speed_bar, TBM_SETRANGE, FALSE, MAKELPARAM(SLOWEST, FASTEST));
     SendMessageA(speed_bar, TBM_SETTICFREQ, 10, 0);
     SendMessageA(speed_bar, TBM_SETPAGESIZE, 0, 10);
-    SendMessageA(speed_bar, TBM_SETPOS, TRUE, value[0] != 0 ? atoi(value) : FASTEST); /* it keeps to its range */
+    SendMessageA(speed_bar, TBM_SETPOS, TRUE, value[0] != 0 ? speed_tenths(value) : FASTEST); /* it keeps to its range */
     show_speed();
     update_enabled();
 }
@@ -709,7 +719,7 @@ static void create_controls(HWND hwnd)
     add(hwnd, "STATIC", "Zone", SS_LEFT, lx, 458, 90, 20, 0);
     level_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_LEVEL);
     mouse_check = add(hwnd, "BUTTON", "Pilot Omega Boost with Mouse", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 488, 210, 20, ID_MOUSE);
-    invert_check = add(hwnd, "BUTTON", "Invert Mouse Controls", BS_AUTOCHECKBOX | WS_TABSTOP, 260, 488, 200, 20, ID_INVERT);
+    invert_check = add(hwnd, "BUTTON", "Invert Mouse controls", BS_AUTOCHECKBOX | WS_TABSTOP, 260, 488, 200, 20, ID_INVERT);
     speed_label = add(hwnd, "STATIC", "Mouse Speed", SS_LEFT, lx, 518, 90, 20, 0);
     speed_bar = add(hwnd, TRACKBAR_CLASSA, "", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, cx - 8, 514, cw - 40, 30, ID_SPEED);
     speed_text = add(hwnd, "STATIC", "", SS_RIGHT, cx + cw - 44, 518, 44, 20, 0);
