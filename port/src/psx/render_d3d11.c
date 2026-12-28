@@ -1235,6 +1235,143 @@ static void set_limits(const GpuState *st, Vtx *o, int n, int u0, int v0, int u1
     }
 }
 
+#define MIN3(a, b, c) ((a) < (b) ? ((a) < (c) ? (a) : (c)) : ((b) < (c) ? (b) : (c)))
+#define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
+
+/* Polygons that go on in each other's texels, such as those of a wall: with filtering, they may blend what is over
+ * the side between them. Two are known by a side that is in the same place both in the page and on the screen;
+ * what only lies beside another in the page, as the pictures of an explosion do, is not. The sides found are
+ * kept, for when the game splits the polygons and they are not seen whole. */
+#define SIDES 16384 /* powers of 2 */
+#define EDGES 16384
+typedef struct
+{
+    uint32_t page, side;
+} Side;
+static Side joined[SIDES];
+static int njoined;
+static struct
+{
+    Side s;
+    int x0, y0, x1, y1;
+    uint32_t when;
+    int from; /* 1: a polygon that begins there, 2: one that ends there */
+} edges[EDGES];
+
+static Side side_of(const uint32_t *w, int down, int at, int a, int b)
+{
+    Side s;
+
+    s.page = (w[0] & 0x3FFFFF) ^ w[1] << 11 ^ (uint32_t)down << 31;
+    s.side = (uint32_t)at | (uint32_t)(a < b ? a : b) << 8 | (uint32_t)(a < b ? b : a) << 16 | 1u << 24;
+    return s;
+}
+
+/* where the side is in `joined`, or where it would be */
+static Side *find_side(Side s)
+{
+    uint32_t h = (s.page * 0x9E3779B1u ^ s.side) * 0x85EBCA77u >> 18;
+
+    while (joined[h].side != 0 && (joined[h].page != s.page || joined[h].side != s.side))
+    {
+        h = (h + 1) & (SIDES - 1);
+    }
+    return &joined[h];
+}
+
+static int is_joined(const uint32_t *w, int down, int at, int a, int b)
+{
+    return find_side(side_of(w, down, at, a, b))->side != 0;
+}
+
+/* looks for the polygon on the other side of the edge from p to q; r is the third corner */
+static void join_edge(const uint32_t *w, const GpuVertex *p, const GpuVertex *q, const GpuVertex *r)
+{
+    int down = p->u != q->u, from, x0, y0, x1, y1;
+    uint32_t h;
+    Side s;
+
+    if (down ? p->v != q->v || r->v == p->v : p->v == q->v || r->u == p->u)
+    {
+        return; /* not along the page */
+    }
+    s = down ? side_of(w, 1, p->v, p->u, q->u) : side_of(w, 0, p->u, p->v, q->v);
+    from = (down ? r->v > p->v : r->u > p->u) ? 1 : 2;
+    if (down ? p->u > q->u : p->v > q->v)
+    {
+        const GpuVertex *k = p;
+
+        p = q;
+        q = k;
+    }
+    x0 = p->x;
+    y0 = p->y;
+    x1 = q->x;
+    y1 = q->y;
+    h = ((((s.page * 0x9E3779B1u ^ s.side) * 0x85EBCA77u ^ (uint32_t)(x0 | y0 << 16)) * 0x9E3779B1u) ^
+         (uint32_t)(x1 | y1 << 16)) * 0x85EBCA77u >> 18;
+    if (edges[h].when == psx_vblank_count && edges[h].s.page == s.page && edges[h].s.side == s.side &&
+        edges[h].x0 == x0 && edges[h].y0 == y0 && edges[h].x1 == x1 && edges[h].y1 == y1)
+    {
+        edges[h].from |= from;
+        if (edges[h].from == 3)
+        {
+            Side *k = find_side(s);
+
+            if (k->side == 0)
+            {
+                if (++njoined > SIDES / 2)
+                {
+                    memset(joined, 0, sizeof(joined));
+                    njoined = 1;
+                    k = find_side(s);
+                }
+                *k = s;
+            }
+        }
+        return;
+    }
+    edges[h].s = s;
+    edges[h].x0 = x0;
+    edges[h].y0 = y0;
+    edges[h].x1 = x1;
+    edges[h].y1 = y1;
+    edges[h].when = psx_vblank_count;
+    edges[h].from = from;
+}
+
+/* set_limits for a polygon, which may be a piece of a larger one or go on in another */
+static void polygon_limits(const GpuState *st, Vtx *o, const uint32_t *w, const GpuVertex *a, const GpuVertex *b,
+                           const GpuVertex *c)
+{
+    int u0 = MIN3(a->u, b->u, c->u), v0 = MIN3(a->v, b->v, c->v), u1 = MAX3(a->u, b->u, c->u), v1 = MAX3(a->v, b->v, c->v);
+    int left, top, right, bottom;
+
+    if (!st->textured || st->scroll_h || w[2] != 0 || !psx_opt_filter)
+    {
+        set_limits(st, o, 3, u0, v0, u1, v1);
+        return;
+    }
+    if (st->image)
+    {
+        u0 = st->image_u0;
+        v0 = st->image_v0;
+        u1 = st->image_u1;
+        v1 = st->image_v1;
+    }
+    else
+    {
+        join_edge(w, a, b, c);
+        join_edge(w, b, c, a);
+        join_edge(w, c, a, b);
+    }
+    left = u0 > 0 && is_joined(w, 0, u0, v0, v1);
+    top = v0 > 0 && is_joined(w, 1, v0, u0, u1);
+    right = st->image || is_joined(w, 0, u1, v0, v1);
+    bottom = st->image || is_joined(w, 1, v1, u0, u1);
+    set_limits(st, o, 3, u0 - left, v0 - top, u1 + right, v1 + bottom);
+}
+
 /* Clips a bounding box to the draw area; returns 0 when nothing is left. */
 static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
 {
@@ -1245,8 +1382,6 @@ static int clip_box(const GpuState *st, int *x0, int *y0, int *x1, int *y1)
     return *x0 <= *x1 && *y0 <= *y1;
 }
 
-#define MIN3(a, b, c) ((a) < (b) ? ((a) < (c) ? (a) : (c)) : ((b) < (c) ? (b) : (c)))
-#define MAX3(a, b, c) ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
 
 /* Models do not always meet to the last bit: a corner of one may lie on another's
  * edge, rounded to a whole unit. Moves the edges of an exact triangle out by about
@@ -1735,6 +1870,10 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
             v0 = st->scroll_v;
             v1 = v0 + st->scroll_h - 1;
         }
+        else if (st->image && psx_opt_filter)
+        {
+            need_texels(st, st->image_u0, st->image_u1, st->image_v0, st->image_v1);
+        }
         need_texels(st, MIN3(a->u, b->u, c->u), MAX3(a->u, b->u, c->u), v0, v1);
     }
     mark_dirty(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
@@ -1776,7 +1915,7 @@ void d3d_triangle(const GpuState *st, const GpuVertex *a, const GpuVertex *b, co
                 add_solid(o);
             }
         }
-        set_limits(st, o, 3, MIN3(a->u, b->u, c->u), MIN3(a->v, b->v, c->v), MAX3(a->u, b->u, c->u), MAX3(a->v, b->v, c->v));
+        polygon_limits(st, o, w, a, b, c);
         if (psx_opt_filter && st->exact && st->textured && ntiles < TILES &&
             (st->scroll_h ? st->scroll_u >= 0 : a->es == 0))
         {

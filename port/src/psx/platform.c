@@ -129,8 +129,8 @@ int psx_vram_ymask = 511;
 int psx_opt_pillarbox = 1; /* pillarbox=0 stretches the picture */
 int psx_opt_dither = 0;
 int psx_opt_vsync = 1;
-int psx_opt_bilinear = 1;
-int psx_opt_filter = 1;
+int psx_opt_bilinear = 0;
+int psx_opt_filter = 0;
 int psx_opt_antialias = 8;
 /* The disc image is the first command-line argument, else disc= in omegaboost.ini, else what is in the disk folder. */
 static void load_config(int argc, char **argv)
@@ -1380,8 +1380,7 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
     SetProcessDPIAware(); /* sizes are in real pixels: the resolution chosen is the one shown */
     load_config(argc, argv);
     psx_pad_init();
-    /* Not there yet for this game, whatever omegaboost.ini says: the launcher does not let them be chosen */
-    psx_opt_bilinear = psx_opt_filter = 0;
+    /* Not there yet for this game, whatever omegaboost.ini says: the launcher does not let it be chosen */
     psx_exact_draw = 0;
     wide_init();
     if (render_scale <= 0)

@@ -19,8 +19,8 @@ included here.
 - Fullscreen, borderless or in a window, in 4:3 (`pillarbox=0` in `omegaboost.ini` stretches
   it), from the launcher, which also has the controls
   (keyboard, mouse buttons and XInput controllers). The mouse can pilot too.
-- The launcher shows bilinear scaling and filtering and Stable 3D, but they
-  cannot be chosen: the game does not have them yet.
+- Bilinear scaling, and with Direct3D 11 bilinear filtering of the textures. Both are off at first.
+- The launcher shows Stable 3D, but it cannot be chosen: the game does not have it yet.
 
 Two parts of the PlayStation are still emulated, each behind an interface of its own, to be
 replaced: the sound chip (`port/src/psx/spu.h`) and the memory card (`port/src/psx/card.c`).

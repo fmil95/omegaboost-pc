@@ -34,6 +34,11 @@ PSXAPI void psx_spu_transfer(int to_game, void *ram, unsigned int size, unsigned
 /* The number after `key=` in omegaboost.ini, or `fallback`. */
 PSXAPI int psx_setting(const char *key, int fallback);
 
+/* In the texture page of a textured quad, a bit that the GPU does not look at: the quad is a piece of a larger
+ * one, split by the game. What it does not look at either, over the third corner's u, v and over the fourth's,
+ * is the first and the last texel of the whole. Texture filtering goes from piece to piece with it. */
+#define PSX_PIECE 0x40000000
+
 /* 60 pictures a second (tween.c). These do nothing without them. */
 PSXAPI int psx_tween_on(void);
 /* the program's memory, and the PS1's scratchpad in it */

@@ -14,14 +14,15 @@
  *   skip_intros=0 | 1 | 2: start with the intros, at the title, or in a zone
  *   first_step=0..16: that zone, as a step of the campaign (D_8001232C in the decomp's game.c)
  *   continues=0..99: how many a new game has
+ *   scaling=nearest | bilinear: how the picture is stretched to the window
+ *   filter=off | bilinear: the textures, with the hardware renderer
  *   mouse_pilot=0 | 1: moving the mouse steers, like the directions (../psx/pad.c)
  *   mouse_invert=0 | 1: moving it up turns the ship down
  *   mouse_speed=5.0..10.0
  * and those of the controls (controls.c, ../psx/binds.c).
  *
- * Shown but not to be chosen, since the game cannot do them yet (platform.c): bilinear
- * scaling and filtering, Stable 3D. They are not written either, so that they get their
- * defaults when they are there.
+ * Shown but not to be chosen, since the game cannot do it yet (platform.c): Stable 3D. It is
+ * not written either, so that it gets its default when it is there.
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -250,7 +251,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "first_step=", 11) == 0 ||
                 strncmp(line, "mouse_pilot=", 12) == 0 || strncmp(line, "mouse_invert=", 13) == 0 ||
                 strncmp(line, "mouse_speed=", 12) == 0 || strncmp(line, "fps_limit=", 10) == 0 ||
-                strncmp(line, "continues=", 10) == 0)
+                strncmp(line, "continues=", 10) == 0 || strncmp(line, "scaling=", 8) == 0 ||
+                strncmp(line, "filter=", 7) == 0)
             {
                 continue;
             }
@@ -280,7 +282,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     }
     fprintf(f, "display=%s\nresolution=%s\nrenderer=%s\nscale=%s\ndither=%d\nvsync=%d\n", display,
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
-    fprintf(f, "antialias=%s\n", picked(antialias_box, antialias_keys));
+    fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\n", picked(scaling_box, scaling_keys),
+            picked(filter_box, filter_keys), picked(antialias_box, antialias_keys));
     fprintf(f, "skip_intros=%s\nfirst_step=%s\n", picked(skip_box, skip_keys), picked(level_box, level_keys));
     fprintf(f, "continues=%d\n", continues());
     fprintf(f, "fps_limit=%s\n", fps_keys[SendMessageA(fps_box, CB_GETCURSEL, 0, 0) == 1]);
@@ -333,9 +336,8 @@ static void update_enabled(void)
     /* the software renderer draws at the PS1's own resolution */
     EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* not there yet, with any renderer */
-    EnableWindow(scaling_box, FALSE);
-    EnableWindow(filter_box, FALSE);
     EnableWindow(stable_check, FALSE);
+    EnableWindow(filter_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     EnableWindow(antialias_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* the software renderer paints through GDI, which cannot wait for the refresh */
     EnableWindow(vsync_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
@@ -428,10 +430,9 @@ static void fill_controls(void)
     ini_get("scale", value, sizeof(value));
     SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 0), 0); /* default: auto */
 
-    /* what these will have, on what the game does now: keys that omegaboost.ini never has */
     fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit", "30");
-    fill_box(scaling_box, scaling_names, scaling_keys, 2, "", "nearest");
-    fill_box(filter_box, filter_names, filter_keys, 2, "", "off");
+    fill_box(scaling_box, scaling_names, scaling_keys, 2, "scaling", "nearest");
+    fill_box(filter_box, filter_names, filter_keys, 2, "filter", "off");
     fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias", "8");
 
     ini_get("dither", value, sizeof(value));

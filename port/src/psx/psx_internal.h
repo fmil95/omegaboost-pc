@@ -120,6 +120,8 @@ typedef struct
     int scroll_h, scroll_v; /* polygons: the texture goes round in this many rows of the page (0: it does not), from this one */
     float scroll_back;      /* and is drawn this many rows back */
     int scroll_u, scroll_w; /* its columns there, in texels */
+    int image;              /* the polygon is a piece of a larger one (PSX_PIECE), which has the texels */
+    uint8_t image_u0, image_v0, image_u1, image_v1; /* from these to these */
 } GpuState;
 
 /* hardware: try the Direct3D 11 backend, drawing VRAM at `scale` times its

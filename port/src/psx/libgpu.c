@@ -208,6 +208,8 @@ static int cmd_polygon(const uint32_t *w)
     GpuVertex v[4], own[4]; /* own: for the size limit, as the game made it */
     int i, k = 0, exact = 0, fixed;
     PsxExact at[4], e;
+    int piece = 0;
+    uint16_t image[2] = {0, 0};
     GpuState s;
 
     memset(v, 0, sizeof(v));
@@ -250,11 +252,21 @@ static int cmd_polygon(const uint32_t *w)
             else if (i == 1)
             {
                 set_tpage((tpage_bits & ~0x9FF) | ((w[k] >> 16) & 0x9FF));
+                piece = quad && (w[k] & PSX_PIECE) != 0;
+            }
+            else if (piece)
+            {
+                image[i - 2] = (uint16_t)(w[k] >> 16);
             }
             k++;
         }
     }
     s = st;
+    s.image = piece;
+    s.image_u0 = (uint8_t)image[0];
+    s.image_v0 = (uint8_t)(image[0] >> 8);
+    s.image_u1 = (uint8_t)image[1];
+    s.image_v1 = (uint8_t)(image[1] >> 8);
     s.textured = textured;
     s.raw = textured && (op & 0x01);
     s.gouraud = gouraud;
