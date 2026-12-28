@@ -15,6 +15,10 @@
  * has no match moves as if it stood still in the level, with the camera. A
  * primitive's corners are found by their packed x, y; those around a projected
  * place, as in a flare, move with it. What was not projected is the HUD.
+ *
+ * Stable geometry (exact.c) uses the same: the game copies its corners from place
+ * to place before they are in a primitive, and what is kept here tells which
+ * points they were. So these have their exact place in both pictures.
  */
 #include <float.h>
 #include <math.h>
@@ -42,6 +46,7 @@
 typedef struct Point
 {
     float at[3]; /* from the camera, in the level's units */
+    float x, y;  /* on the screen, not rounded (only with stable geometry) */
     uint32_t word;
     int place;
     int before; /* the one before with the same hash of its word, or -1 */
@@ -100,6 +105,8 @@ static int have_was; /* the step before is there, and it is the one before */
 static int full;
 static double half_r[3][3], half_c[3];
 static int cut;
+static int shown; /* the links are those of the step whose pictures are drawn next */
+static int late;  /* they were used already: with 60 pictures the game makes a step before the last one is shown */
 int psx_tween_rec;
 static struct
 {
@@ -220,6 +227,12 @@ void psx_tween_memory(const void *image, unsigned int size, const void *scratch)
     memory.scratch = scratch;
 }
 
+/* is what the game projects needed? */
+static int wanted(void)
+{
+    return psx_fps60 || psx_exact_draw;
+}
+
 int psx_tween_on(void)
 {
     return psx_fps60;
@@ -233,7 +246,7 @@ void psx_tween_begin(const void *view, const void *heap, const void *heap_end)
     double dot = 0, far_ = 0;
     int i, j;
 
-    if (!psx_fps60)
+    if (!wanted())
     {
         return;
     }
@@ -250,6 +263,7 @@ void psx_tween_begin(const void *view, const void *heap, const void *heap_end)
     now = s;
     now->points = now->places = now->tasks = 0;
     num_links = 0;
+    shown = 0;
     full = 0;
     memset(now->hash, -1, sizeof(now->hash));
     memset(link_hash, -1, sizeof(link_hash));
@@ -312,6 +326,8 @@ void psx_tween_end(void)
         }
         said = 1;
     }
+    shown = psx_tween_rec;
+    late = 0;
     psx_tween_rec = 0;
 }
 
@@ -320,6 +336,7 @@ void psx_tween_stop(void)
 {
     psx_tween_wait();
     have_was = 0;
+    shown = 0;
     psx_tween_rec = 0;
 }
 
@@ -328,7 +345,7 @@ void psx_tween_new(const void *task)
 {
     int i;
 
-    if (!psx_fps60)
+    if (!wanted())
     {
         return;
     }
@@ -342,9 +359,9 @@ void psx_tween_new(const void *task)
 }
 
 /* The GTE projected a point. rt, tr: its matrix; shift: how many bits of all the places it dropped;
- * v: where the point was read from. */
+ * v: where the point was read from; e: its exact place. */
 void psx_tween_point(const double at[3], uint32_t word, const int16_t rt[3][3], const int32_t tr[3], int h, double x,
-    double y, int shift, const void *v)
+    double y, int shift, const void *v, const PsxExact *e)
 {
     Place *p = now->places > 0 ? &now->place[now->places - 1] : NULL;
     const char *from = v;
@@ -416,6 +433,8 @@ void psx_tween_point(const double at[3], uint32_t word, const int16_t rt[3][3], 
     {
         q->at[i] = (float)(at[i] * size);
     }
+    q->x = e->x;
+    q->y = e->y;
     q->word = word;
     q->place = now->places - 1;
     k = word_of(word);
@@ -654,24 +673,16 @@ static double project(const double at[3], const Place *p, double *x, double *y)
     return k;
 }
 
-/* where point i was half a step ago: x, y, and what it moved. Returns how much larger it was, or 0 if it
- * is too near, or behind the camera, in one of the two: then the GTE has it anywhere. */
-static double back(int i, double *x, double *y, double *dx, double *dy)
+/* where `at` was half a step ago, from the camera there. It moves as point i, or is it. */
+static void half_place(int i, const double at[3], double old[3])
 {
-    const Point *q = &now->point[i];
-    Place *p = &now->place[q->place];
-    double at[3], old[3], x0, y0, k, k0;
+    Place *p = &now->place[now->point[i].place];
     int j;
 
     if (!p->state)
     {
         look_up(p);
     }
-    for (j = 0; j < 3; j++)
-    {
-        at[j] = q->at[j];
-    }
-    k0 = project(at, p, &x0, &y0);
     turn(old, p->a, at);
     for (j = 0; j < 3; j++)
     {
@@ -692,6 +703,23 @@ static double back(int i, double *x, double *y, double *dx, double *dy)
             turn(old, half_r, v);
         }
     }
+}
+
+/* where point i was half a step ago: x, y, and what it moved. Returns how much larger it was, or 0 if it
+ * is too near, or behind the camera, in one of the two: then the GTE has it anywhere. */
+static double back(int i, double *x, double *y, double *dx, double *dy)
+{
+    const Point *q = &now->point[i];
+    const Place *p = &now->place[q->place];
+    double at[3], old[3], x0, y0, k, k0;
+    int j;
+
+    for (j = 0; j < 3; j++)
+    {
+        at[j] = q->at[j];
+    }
+    k0 = project(at, p, &x0, &y0);
+    half_place(i, at, old);
     k = project(old, p, x, y);
     *dx = *x - x0;
     *dy = *y - y0;
@@ -761,25 +789,13 @@ static int find_around(const Link *l, uint32_t word, int near_)
     return -1;
 }
 
-/* moves the n corners at w */
-static void move_corners(const Link *l, uint32_t *w[], int n)
+/* The points that the n corners at w are, or -1. Returns how many are none. */
+static int find_corners(const Link *l, const uint32_t *const w[], int n, int found[])
 {
-    int k, found[64], some = 0, missing = 0, i, several[64], sure = -1;
-    int x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x8000, y1 = -0x8000, first = l->group;
-    double sx = 0, sy = 0;
+    int k, several[64], sure = -1, missing = 0;
 
-    if (first < l->end - GROUP)
-    {
-        first = l->end - GROUP;
-    }
     for (k = 0; k < n; k++)
     {
-        int x = (int16_t)*w[k], y = (int16_t)(*w[k] >> 16);
-
-        x0 = x < x0 ? x : x0;
-        x1 = x > x1 ? x : x1;
-        y0 = y < y0 ? y : y0;
-        y1 = y > y1 ? y : y1;
         several[k] = 0;
         found[k] = find_word(l, *w[k], -1, &several[k]);
         if (found[k] >= 0 && !several[k])
@@ -799,6 +815,54 @@ static void move_corners(const Link *l, uint32_t *w[], int n)
         }
         missing += found[k] < 0;
     }
+    return missing;
+}
+
+/* Of the last points before the primitive, the one that the corner at x, y is around, or -1. box: the primitive's. */
+static int nearest_point(const Link *l, int x, int y, const int box[4])
+{
+    int i, best = -1;
+    double least = 1e12;
+
+    for (i = l->group < l->end - GROUP ? l->end - GROUP : l->group; i < l->end; i++)
+    {
+        int px = (int16_t)now->point[i].word, py = (int16_t)(now->point[i].word >> 16);
+        double d = (double)(px - x) * (px - x) + (double)(py - y) * (py - y);
+
+        if (d < least && (d <= 24 * 24 || (px >= box[0] - 8 && px <= box[2] + 8 && py >= box[1] - 8 && py <= box[3] + 8)))
+        {
+            least = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+static void box_of(const uint32_t *const w[], int n, int box[4])
+{
+    int k;
+
+    box[0] = box[1] = 0x7FFF;
+    box[2] = box[3] = -0x8000;
+    for (k = 0; k < n; k++)
+    {
+        int x = (int16_t)*w[k], y = (int16_t)(*w[k] >> 16);
+
+        box[0] = x < box[0] ? x : box[0];
+        box[1] = y < box[1] ? y : box[1];
+        box[2] = x > box[2] ? x : box[2];
+        box[3] = y > box[3] ? y : box[3];
+    }
+}
+
+/* moves the n corners at w */
+static void move_corners(const Link *l, uint32_t *w[], int n)
+{
+    int k, found[64], some = 0, missing, box[4];
+    double sx = 0, sy = 0;
+
+    box_of((const uint32_t *const *)w, n, box);
+    missing = find_corners(l, (const uint32_t *const *)w, n, found);
     for (k = 0; k < n; k++)
     {
         double x, y, dx, dy;
@@ -823,24 +887,13 @@ static void move_corners(const Link *l, uint32_t *w[], int n)
     }
     for (k = 0; missing && k < n; k++)
     {
-        int x = (int16_t)*w[k], y = (int16_t)(*w[k] >> 16), best = -1;
-        double least = 1e12;
+        int x = (int16_t)*w[k], y = (int16_t)(*w[k] >> 16), best;
 
         if (found[k] >= 0)
         {
             continue;
         }
-        for (i = first; i < l->end && found[k] != -2; i++)
-        {
-            int px = (int16_t)now->point[i].word, py = (int16_t)(now->point[i].word >> 16);
-            double d = (double)(px - x) * (px - x) + (double)(py - y) * (py - y);
-
-            if (d < least && (d <= 24 * 24 || (px >= x0 - 8 && px <= x1 + 8 && py >= y0 - 8 && py <= y1 + 8)))
-            {
-                least = d;
-                best = i;
-            }
-        }
+        best = found[k] == -2 ? -1 : nearest_point(l, x, y, box);
         if (best >= 0)
         {
             double qx, qy, dx, dy, s = back(best, &qx, &qy, &dx, &dy);
@@ -859,11 +912,11 @@ static void move_corners(const Link *l, uint32_t *w[], int n)
     }
 }
 
-static void move_sprite(const Link *l, uint32_t *xy, int w, int h)
+/* the point that a sprite is at, or around, or -1 */
+static int find_sprite(const Link *l, uint32_t xy, int w, int h)
 {
-    int i = find_word(l, *xy, -1, NULL), first = l->group;
-    int cx = (int16_t)*xy + w / 2, cy = (int16_t)(*xy >> 16) + h / 2;
-    double x, y, dx, dy;
+    int i = find_word(l, xy, -1, NULL), first = l->group;
+    int cx = (int16_t)xy + w / 2, cy = (int16_t)(xy >> 16) + h / 2;
 
     if (first < l->end - GROUP)
     {
@@ -877,13 +930,22 @@ static void move_sprite(const Link *l, uint32_t *xy, int w, int h)
 
             if (abs(px - cx) <= 2 && abs(py - cy) <= 2)
             {
-                break;
+                return i;
             }
         }
-        if (i < first)
-        {
-            return;
-        }
+        return -1;
+    }
+    return i;
+}
+
+static void move_sprite(const Link *l, uint32_t *xy, int w, int h)
+{
+    int i = find_sprite(l, *xy, w, h);
+    double x, y, dx, dy;
+
+    if (i < 0)
+    {
+        return;
     }
     if (back(i, &x, &y, &dx, &dy) == 0)
     {
@@ -892,21 +954,29 @@ static void move_sprite(const Link *l, uint32_t *xy, int w, int h)
     *xy = packed((int16_t)*xy + 0.5 + dx, (int16_t)(*xy >> 16) + 0.5 + dy);
 }
 
-/* moves what is in the packet of a primitive */
-void psx_tween_prim(const void *prim, uint32_t *w, int len)
+/* how the primitive was put in the ordering table, or NULL */
+static const Link *link_of(const void *prim)
 {
-    static const int sizes[4] = {0, 1, 8, 16};
-    const Link *l = NULL;
-    int i = 0, k;
+    int k;
 
     for (k = link_hash[hash_of(prim, WORD_HASH)]; k >= 0; k = links[k].next)
     {
         if (links[k].prim == prim)
         {
-            l = &links[k];
-            break;
+            return &links[k];
         }
     }
+    return NULL;
+}
+
+static const int sizes[4] = {0, 1, 8, 16}; /* of sprites */
+
+/* moves what is in the packet of a primitive */
+void psx_tween_prim(const void *prim, uint32_t *w, int len)
+{
+    const Link *l = link_of(prim);
+    int i = 0, k;
+
     if (cut || l == NULL || l->task < 0 || l->end == now->task[l->task].points)
     {
         return;
@@ -966,6 +1036,232 @@ void psx_tween_prim(const void *prim, uint32_t *w, int len)
     }
 }
 
+/* ---- exact places ---- */
+
+/* the place on the screen of what is at `at` from the camera, with its depth */
+static void exact_at(PsxExact *e, const Place *p, const double at[3])
+{
+    double z = at[2] > -1.0 / 64 && at[2] < 1.0 / 64 ? (at[2] < 0 ? -1.0 / 64 : 1.0 / 64) : at[2];
+
+    e->x = (float)(p->x + at[0] * p->h / z);
+    e->y = (float)(p->y + at[1] * p->h / z);
+    e->z = (float)z;
+}
+
+/* the same for point i, half a step before with `half` */
+static void exact_point(PsxExact *e, int i, int half)
+{
+    const Point *q = &now->point[i];
+    double at[3], old[3];
+    int j;
+
+    e->x = q->x;
+    e->y = q->y;
+    e->z = q->at[2];
+    if (half)
+    {
+        for (j = 0; j < 3; j++)
+        {
+            at[j] = q->at[j];
+        }
+        half_place(i, at, old);
+        exact_at(e, &now->place[q->place], old);
+    }
+}
+
+/* Where something beside point i is, which the game placed there by whole pixels: it has the size that
+ * goes with the depth. Returns 0 if the point is too near for that. */
+static int exact_beside(PsxExact *e, int i, uint32_t word, int half)
+{
+    const Point *q = &now->point[i];
+    int px = (int16_t)q->word, py = (int16_t)(q->word >> 16);
+    double size;
+
+    exact_point(e, i, half);
+    if (q->at[2] * 2 <= now->place[q->place].h || e->z * 2 <= now->place[q->place].h || px <= -1024 || px >= 1023 ||
+        py <= -1024 || py >= 1023)
+    {
+        return 0;
+    }
+    size = q->at[2] / e->z;
+    size = size > 2 ? 2 : size < 0.5 ? 0.5 : size;
+    e->x += (float)(((int16_t)word - px) * size);
+    e->y += (float)(((int16_t)(word >> 16) - py) * size);
+    return 1;
+}
+
+/* the exact places of a polygon's corners; made: as the game has them, w: where they are drawn from */
+static void exact_corners(const Link *l, const uint32_t *const made[], uint32_t *const w[], int n, int half)
+{
+    PsxExact e[4];
+    int found[4], box[4], k, all = 1, missing, some = -1;
+
+    for (k = 0; k < n; k++)
+    {
+        all &= psx_exact_load(made[k], *made[k], &e[k]);
+    }
+    if (all && !half)
+    {
+        for (k = 0; k < n && w[k] != made[k]; k++)
+        {
+            e[k].word = *w[k];
+            psx_exact_store(w[k], *w[k], &e[k]);
+        }
+        return;
+    }
+    if (l != NULL)
+    {
+        missing = find_corners(l, made, n, found);
+        for (k = 0; k < n; k++)
+        {
+            some = found[k] >= 0 ? found[k] : some;
+        }
+    }
+    if (l == NULL)
+    {
+        all = 0;
+    }
+    else if (all)
+    {
+        /* they have their places, and only move: with the points they are, or that are beside them */
+        for (k = 0; k < n; k++)
+        {
+            int i = found[k] >= 0 ? found[k] : some >= 0 ? some : l->end - 1;
+            const Place *p = &now->place[now->point[i].place];
+            double at[3], old[3];
+
+            at[0] = (e[k].x - p->x) * e[k].z / p->h;
+            at[1] = (e[k].y - p->y) * e[k].z / p->h;
+            at[2] = e[k].z;
+            half_place(i, at, old);
+            exact_at(&e[k], p, old);
+        }
+    }
+    else if (missing == 0)
+    {
+        for (k = 0; k < n; k++)
+        {
+            exact_point(&e[k], found[k], half);
+        }
+        all = 1;
+    }
+    else
+    {
+        /* something flat that is around a point */
+        box_of(made, n, box);
+        all = 1;
+        for (k = 0; k < n && all; k++)
+        {
+            int i = found[k] >= 0 ? found[k] : nearest_point(l, (int16_t)*made[k], (int16_t)(*made[k] >> 16), box);
+
+            i = i < 0 ? some : i;
+            all = i >= 0 && exact_beside(&e[k], i, *made[k], half);
+        }
+        for (k = 1; k < n && all; k++)
+        {
+            e[k].z = e[0].z;
+        }
+    }
+    for (k = 0; k < n; k++)
+    {
+        e[k].word = *w[k];
+        e[k].scale = 0; /* the order of the game's own list is right */
+        e[k].ok = all;
+        psx_exact_store(w[k], *w[k], &e[k]);
+    }
+}
+
+/* Gives what is in the packet of a primitive its exact places (exact.c). made: its words; w: those that
+ * are drawn, the same or psx_tween_prim's; half: for the picture in between. */
+void psx_tween_exact(const void *prim, const uint32_t *made, uint32_t *w, int len, int half)
+{
+    const Link *l = shown ? link_of(prim) : NULL;
+    int i = 0;
+
+    if (l != NULL && (l->task < 0 || l->end == now->task[l->task].points))
+    {
+        l = NULL;
+    }
+    half = half && !cut && l != NULL;
+    while (i < len)
+    {
+        uint32_t op = w[i] >> 24;
+
+        if (op >= 0x20 && op < 0x40)
+        {
+            int count = op & 0x08 ? 4 : 3, step = 1 + ((op & 0x04) != 0) + ((op & 0x10) != 0), n;
+            const uint32_t *from[4];
+            uint32_t *to[4];
+
+            if (i + 1 + (count - 1) * step >= len)
+            {
+                return;
+            }
+            for (n = 0; n < count; n++)
+            {
+                from[n] = &made[i + 1 + n * step];
+                to[n] = &w[i + 1 + n * step];
+            }
+            exact_corners(l, from, to, count, half);
+            i += 1 + count * step - ((op & 0x10) != 0);
+        }
+        else if (op >= 0x40 && op < 0x60)
+        {
+            if (op & 0x08)
+            {
+                return;
+            }
+            i += 3 + ((op & 0x10) != 0);
+        }
+        else if (op >= 0x60 && op < 0x80)
+        {
+            int size = op >> 3 & 3, textured = (op & 0x04) != 0, p = -1;
+            PsxExact e;
+
+            if (i + 1 + textured + (size == 0) >= len)
+            {
+                return;
+            }
+            if (l != NULL)
+            {
+                uint32_t wh = size == 0 ? w[i + 2 + textured] : (uint32_t)(sizes[size] | sizes[size] << 16);
+
+                p = find_sprite(l, made[i + 1], wh & 0x3FF, wh >> 16 & 0x1FF);
+            }
+            e.ok = 0;
+            if (p >= 0)
+            {
+                const Point *q = &now->point[p];
+
+                exact_point(&e, p, half);
+                e.x += (int16_t)made[i + 1] - (int16_t)q->word;
+                e.y += (int16_t)(made[i + 1] >> 16) - (int16_t)(q->word >> 16);
+                e.ok = q->at[2] * 2 > now->place[q->place].h && e.z * 2 > now->place[q->place].h;
+            }
+            e.word = w[i + 1];
+            e.scale = 0;
+            psx_exact_store(&w[i + 1], w[i + 1], &e);
+            i += 2 + textured + (size == 0);
+        }
+        else
+        {
+            i += op == 0x02 ? 3 : op == 0x80 ? 4 : 1;
+        }
+    }
+}
+
+/* Is a list that is drawn now that of the step just made? Only once. */
+int psx_tween_shown(void)
+{
+    int is = shown && !late;
+
+    if (is)
+    {
+        late = 1;
+    }
+    return is;
+}
+
 /* ---- showing them ---- */
 
 /* Straight after a blank: shows the last step's picture, and draws the one that is half a step before `ot`,
@@ -979,6 +1275,10 @@ void psx_tween_show(void *made_for, void *draw, void *display, void *draw2, void
     PutDrawEnv(draw);
     psx_area_move(((DRAWENV *)draw)->clip.x - own->clip.x, ((DRAWENV *)draw)->clip.y - own->clip.y);
     psx_draw_between(ot);
+    if (psx_exact_draw)
+    {
+        psx_exact_list(ot);
+    }
     psx_area_move(0, 0);
     second.dx = ((DRAWENV *)draw2)->clip.x - own->clip.x;
     second.dy = ((DRAWENV *)draw2)->clip.y - own->clip.y;
@@ -997,7 +1297,9 @@ void psx_tween_wait(void)
         PutDispEnv(&second.disp);
         PutDrawEnv(&second.draw);
         psx_area_move(second.dx, second.dy);
+        late = 1; /* psx_exact_list did it; what is kept is of the next step */
         DrawOTag(second.ot);
+        late = 0;
         psx_area_move(0, 0);
     }
 }

@@ -166,7 +166,7 @@ static void load_config(int argc, char **argv)
         res_h = cur.dmPelsHeight;
         res_hz = cur.dmDisplayFrequency;
     }
-    psx_exact_draw = 1;
+    psx_exact_draw = 0;
     snprintf(path, sizeof(path), "%somegaboost.ini", base_dir);
     f = fopen(path, "r");
     if (f != NULL)
@@ -1380,8 +1380,6 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
     SetProcessDPIAware(); /* sizes are in real pixels: the resolution chosen is the one shown */
     load_config(argc, argv);
     psx_pad_init();
-    /* Not there yet for this game, whatever omegaboost.ini says: the launcher does not let it be chosen */
-    psx_exact_draw = 0;
     wide_init();
     if (render_scale <= 0)
     {

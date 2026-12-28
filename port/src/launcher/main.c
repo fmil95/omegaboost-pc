@@ -16,13 +16,11 @@
  *   continues=0..99: how many a new game has
  *   scaling=nearest | bilinear: how the picture is stretched to the window
  *   filter=off | bilinear: the textures, with the hardware renderer
+ *   stable_geometry=0 | 1: exact vertices and perspective textures (hardware renderer)
  *   mouse_pilot=0 | 1: moving the mouse steers, like the directions (../psx/pad.c)
  *   mouse_invert=0 | 1: moving it up turns the ship down
  *   mouse_speed=5.0..10.0
  * and those of the controls (controls.c, ../psx/binds.c).
- *
- * Shown but not to be chosen, since the game cannot do it yet (platform.c): Stable 3D. It is
- * not written either, so that it gets its default when it is there.
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -252,7 +250,7 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "mouse_pilot=", 12) == 0 || strncmp(line, "mouse_invert=", 13) == 0 ||
                 strncmp(line, "mouse_speed=", 12) == 0 || strncmp(line, "fps_limit=", 10) == 0 ||
                 strncmp(line, "continues=", 10) == 0 || strncmp(line, "scaling=", 8) == 0 ||
-                strncmp(line, "filter=", 7) == 0)
+                strncmp(line, "filter=", 7) == 0 || strncmp(line, "stable_geometry=", 16) == 0)
             {
                 continue;
             }
@@ -282,8 +280,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
     }
     fprintf(f, "display=%s\nresolution=%s\nrenderer=%s\nscale=%s\ndither=%d\nvsync=%d\n", display,
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
-    fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\n", picked(scaling_box, scaling_keys),
-            picked(filter_box, filter_keys), picked(antialias_box, antialias_keys));
+    fprintf(f, "scaling=%s\nfilter=%s\nantialias=%s\nstable_geometry=%d\n", picked(scaling_box, scaling_keys),
+            picked(filter_box, filter_keys), picked(antialias_box, antialias_keys), checked(stable_check));
     fprintf(f, "skip_intros=%s\nfirst_step=%s\n", picked(skip_box, skip_keys), picked(level_box, level_keys));
     fprintf(f, "continues=%d\n", continues());
     fprintf(f, "fps_limit=%s\n", fps_keys[SendMessageA(fps_box, CB_GETCURSEL, 0, 0) == 1]);
@@ -335,8 +333,7 @@ static void update_enabled(void)
     EnableWindow(speed_text, checked(mouse_check));
     /* the software renderer draws at the PS1's own resolution */
     EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
-    /* not there yet, with any renderer */
-    EnableWindow(stable_check, FALSE);
+    EnableWindow(stable_check, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     EnableWindow(filter_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     EnableWindow(antialias_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* the software renderer paints through GDI, which cannot wait for the refresh */
@@ -437,6 +434,8 @@ static void fill_controls(void)
 
     ini_get("dither", value, sizeof(value));
     SendMessageA(dither_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
+    ini_get("stable_geometry", value, sizeof(value));
+    SendMessageA(stable_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
     ini_get("vsync", value, sizeof(value));
     SendMessageA(vsync_check, BM_SETCHECK, value[0] == '0' ? BST_UNCHECKED : BST_CHECKED, 0); /* default: on */
 

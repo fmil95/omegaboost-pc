@@ -57,7 +57,7 @@ static __forceinline Slot *slot(const void *p)
     return at < image_size ? &slots[at >> 2] : &others[((uint32_t)(size_t)p >> 2) & (OTHERS - 1)];
 }
 
-/* The display switched: what was stored two frames ago is forgotten. */
+/* The display switched, once or twice in a step: what was stored two steps ago is forgotten. */
 void psx_exact_frame(void)
 {
     frame++;
@@ -98,7 +98,7 @@ int psx_exact_load(const void *p, uint32_t word, PsxExact *e)
     }
     s = slot(p);
     tag = s->tag & ~SCALE_BITS;
-    if (s->word == word && (tag == TAG(p, frame) || tag == TAG(p, frame - 1)))
+    if (s->word == word && (frame - (tag >> 19) & 0x1FFF) < 4 && (tag & ADDR_BITS) == ADDR_TAG(p))
     {
         e->x = s->x;
         e->y = s->y;

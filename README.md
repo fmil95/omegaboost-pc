@@ -20,7 +20,8 @@ included here.
   it), from the launcher, which also has the controls
   (keyboard, mouse buttons and XInput controllers). The mouse can pilot too.
 - Bilinear scaling, and with Direct3D 11 bilinear filtering of the textures. Both are off at first.
-- The launcher shows Stable 3D, but it cannot be chosen: the game does not have it yet.
+- Stable 3D, with Direct3D 11: models do not wobble and textures do not bend, as each corner keeps
+  the exact place that the PS1 rounds (`port/src/psx/exact.c`). Off at first.
 
 Two parts of the PlayStation are still emulated, each behind an interface of its own, to be
 replaced: the sound chip (`port/src/psx/spu.h`) and the memory card (`port/src/psx/card.c`).

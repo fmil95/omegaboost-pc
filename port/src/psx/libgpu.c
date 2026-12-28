@@ -523,6 +523,7 @@ void DrawOTag(u_long *p)
 {
     P_TAG *t = (P_TAG *)p, *ahead = t;
     int guard = 0, near_by = 0; /* how far on `ahead` is */
+    int places = psx_exact_draw && psx_tween_shown();
 
     psx_draw_finish();
     if (psx_trace_on)
@@ -548,6 +549,10 @@ void DrawOTag(u_long *p)
         near_by--;
         if (t->len != 0)
         {
+            if (places)
+            {
+                psx_tween_exact(t, (const uint32_t *)t + 1, (uint32_t *)t + 1, t->len, 0);
+            }
             run_commands((const uint32_t *)t + 1, t->len);
         }
         if (t->addr == PSX_PRIM_END)
@@ -566,6 +571,25 @@ void DrawOTag(u_long *p)
     psx_gpu_frame_drawn();
 }
 
+/* Gives the primitives of a list, which is drawn later, their exact places. */
+void psx_exact_list(u_long *p)
+{
+    P_TAG *t = (P_TAG *)p;
+
+    for (;;)
+    {
+        if (t->len != 0)
+        {
+            psx_tween_exact(t, (const uint32_t *)t + 1, (uint32_t *)t + 1, t->len, 0);
+        }
+        if (t->addr == PSX_PRIM_END)
+        {
+            break;
+        }
+        t = (P_TAG *)nextPrim(t);
+    }
+}
+
 /* DrawOTag for the picture half a step before the one that p is of (tween.c) */
 void psx_draw_between(u_long *p)
 {
@@ -582,6 +606,10 @@ void psx_draw_between(u_long *p)
             made = (const uint32_t *)t + 1;
             moved = words;
             psx_tween_prim(t, words, t->len);
+            if (psx_exact_draw)
+            {
+                psx_tween_exact(t, made, words, t->len, 1);
+            }
             run_commands(words, t->len);
         }
         if (t->addr == PSX_PRIM_END)

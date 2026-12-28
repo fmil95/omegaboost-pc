@@ -355,7 +355,7 @@ static __forceinline void rtp(int i, int sf, int last)
         k = (double)g.h / m[2];
         e->x = (float)(g.ofx / 65536.0 + m[0] * k);
         e->y = (float)(g.ofy / 65536.0 + m[1] * k);
-        e->z = (float)(m[2] / 4096.0);
+        e->z = (float)(m[2] / 4096.0 * (1 << g.shift)); /* in the level's units */
         e->word = sxy_word(2);
         e->scale = g.scale;
         e->ok = 1;
@@ -368,7 +368,8 @@ static __forceinline void rtp(int i, int sf, int last)
         {
             at[r] = g.tr[r] + (p[r][0] + p[r][1] + p[r][2]) / 4096.0;
         }
-        psx_tween_point(at, sxy_word(2), g.rt, g.tr, g.h, g.ofx / 65536.0, g.ofy / 65536.0, g.shift, g.from[i]);
+        psx_tween_point(at, sxy_word(2), g.rt, g.tr, g.h, g.ofx / 65536.0, g.ofy / 65536.0, g.shift, g.from[i],
+            &g.exact[2]);
     }
     if (last)
     {
@@ -1065,6 +1066,34 @@ void psx_exact_ldsxy3(const void *a, const void *b, const void *c)
     }
 }
 
+/* lwc2 of the word at p into SXY register r */
+void psx_exact_lwc2(int r, const void *p)
+{
+    psx_gte_mtc2(r, *(const uint32_t *)p);
+    psx_exact_load(p, *(const uint32_t *)p, &g.exact[r - 12]);
+}
+
+/* The game splits a face at the middle of a side, rounded to whole units, and moves that out by a pixel to
+ * hide the holes: *dst, which has it, is right between *a and *b, where a face beside it has its own side. */
+void psx_exact_between(const void *dst, const void *a, const void *b)
+{
+    PsxExact p, q, e;
+    int ok = psx_exact_load(a, *(const uint32_t *)a, &p) & psx_exact_load(b, *(const uint32_t *)b, &q);
+
+    e = p;
+    if (ok)
+    {
+        double z = (double)p.z + q.z, k = z > -1.0 / 32 && z < 1.0 / 32 ? (z < 0 ? -1.0 / 32 : 1.0 / 32) : z;
+
+        e.x = (float)(((double)p.x * p.z + (double)q.x * q.z) / k);
+        e.y = (float)(((double)p.y * p.z + (double)q.y * q.z) / k);
+        e.z = (float)(k / 2);
+    }
+    e.word = *(const uint32_t *)dst;
+    e.ok = ok;
+    psx_exact_store(dst, e.word, &e);
+}
+
 /* gtedraw.s splits a near polygon at an edge's middle, rounded to whole units:
  * off the edge its unsplit neighbour draws, leaving pinholes between them. */
 void psx_exact_middle(const void *a, const void *b)
@@ -1086,7 +1115,7 @@ void psx_exact_middle(const void *a, const void *b)
 void psx_gte_init(void)
 {
     memset(&g, 0, sizeof(g));
-    g.scale = PSX_EXACT_WORLD;
+    g.scale = 0; /* the game's own order is right for what is in front of what */
     init_unr();
     g.zsf3 = 0x155;
     g.zsf4 = 0x100;

@@ -88,8 +88,8 @@
 #define gte_ldrot(v, r) gte_ldcontrol(v, r)
 #define gte_ldir0(v) OB_MTC2(8, v)
 #define gte_ldrgbc_r(v) OB_MTC2(6, v)
-#define gte_ldsxy0m(p) OB_LWC2(12, p)
-#define gte_ldsxy1m(p) OB_LWC2(13, p)
+#define gte_ldsxy0m(p) psx_exact_lwc2(12, p)
+#define gte_ldsxy1m(p) psx_exact_lwc2(13, p)
 #define gte_ldsxy2m(p) OB_LWC2(14, p)
 #undef gte_ldv3
 #define gte_ldv3(p) psx_gte_ldv3c(p)

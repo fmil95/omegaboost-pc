@@ -232,8 +232,11 @@ void psx_gte_init(void);
 /* tween.c */
 extern int psx_tween_rec; /* the game draws a step, and what it projects is kept */
 void psx_tween_point(const double at[3], uint32_t word, const int16_t rt[3][3], const int32_t tr[3], int h, double x,
-    double y, int shift, const void *v);
+    double y, int shift, const void *v, const PsxExact *e);
 void psx_tween_prim(const void *prim, uint32_t *w, int len);
+void psx_tween_exact(const void *prim, const uint32_t *made, uint32_t *w, int len, int half);
+int psx_tween_shown(void);
+void psx_exact_list(unsigned long *ot); /* libgpu.c */
 void psx_draw_between(unsigned long *ot); /* libgpu.c */
 void psx_area_move(int dx, int dy);       /* libgpu.c */
 void psx_etc_wait_one(void);              /* libetc.c */

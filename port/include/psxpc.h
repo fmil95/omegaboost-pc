@@ -138,6 +138,10 @@ PSXAPI void psx_exact_move(PsxExact *e, unsigned int was, unsigned int now);
 /* The GTE's SXY register r (12 to 14) was read, or written. */
 PSXAPI void psx_exact_mfc2(int r, PsxExact *e);
 PSXAPI void psx_exact_mtc2(int r, const PsxExact *e);
+/* The word at p goes into the GTE's SXY register r (12 to 14). */
+PSXAPI void psx_exact_lwc2(int r, const void *p);
+/* *dst is the middle of the side from *a to *b, in space. */
+PSXAPI void psx_exact_between(const void *dst, const void *a, const void *b);
 /* SXY2 is the middle of the edge between the vertices stored at a and b. */
 PSXAPI void psx_exact_middle(const void *a, const void *b);
 
