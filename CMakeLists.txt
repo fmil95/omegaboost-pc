@@ -68,6 +68,7 @@ add_library(psx SHARED
     ${PORT}/src/psx/exact.c
     ${PORT}/src/psx/move.c
     ${PORT}/src/psx/behind.c
+    ${PORT}/src/psx/tween.c
     ${PORT}/src/psx/libgte.c
     ${PORT}/src/psx/cd.c
     ${PORT}/src/psx/libds.c

@@ -84,14 +84,33 @@ static void set_texwindow(uint32_t w)
 
 /* ---- primitive decoding (GP0 command words) ------------------------------ */
 
+static int area_dx, area_dy; /* added to the drawing areas in a list, which were made for the other buffer */
+
+void psx_area_move(int dx, int dy)
+{
+    area_dx = dx;
+    area_dy = dy;
+}
+
+static int between; /* the picture is one of tween.c, whose corners may be farther out */
+static const uint32_t *made, *moved; /* its primitive: the words as the game made them, and with other places */
+
 static int16_t sx(uint32_t w)
 {
+    if (between)
+    {
+        return (int16_t)w;
+    }
     /* 11-bit signed coordinates */
     return (int16_t)((int32_t)(w << 21) >> 21);
 }
 
 static int16_t sy(uint32_t w)
 {
+    if (between)
+    {
+        return (int16_t)(w >> 16);
+    }
     return (int16_t)((int32_t)((w >> 16) << 21) >> 21);
 }
 
@@ -186,7 +205,7 @@ static int cmd_polygon(const uint32_t *w)
     int quad = (op & 0x08) != 0;
     int textured = (op & 0x04) != 0;
     int n = quad ? 4 : 3;
-    GpuVertex v[4];
+    GpuVertex v[4], own[4]; /* own: for the size limit, as the game made it */
     int i, k = 0, exact = 0, fixed;
     PsxExact at[4], e;
     GpuState s;
@@ -205,6 +224,11 @@ static int cmd_polygon(const uint32_t *w)
             v[i].b = v[0].b;
         }
         set_xy(&v[i], w[k]);
+        own[i] = v[i];
+        if (between)
+        {
+            set_xy(&own[i], made[&w[k] - moved]);
+        }
         if (psx_exact_load(&w[k], w[k], &e))
         {
             v[i].ex = e.x + draw_ofs_x;
@@ -251,7 +275,7 @@ static int cmd_polygon(const uint32_t *w)
         trace_count(s.exact ? TR_EXACT : TR_ROUNDED, 1);
     }
     fixed = s.exact && (at[0].scale & PSX_EXACT_FIXED) && v[0].es > 0;
-    if (s.exact || poly_ok(&v[0], &v[1], &v[2]))
+    if (s.exact || poly_ok(&own[0], &own[1], &own[2]))
     {
         if (fixed)
         {
@@ -259,7 +283,7 @@ static int cmd_polygon(const uint32_t *w)
         }
         render_triangle(&s, &v[0], &v[1], &v[2]);
     }
-    if (quad && (s.exact || poly_ok(&v[1], &v[2], &v[3])))
+    if (quad && (s.exact || poly_ok(&own[1], &own[2], &own[3])))
     {
         if (fixed)
         {
@@ -376,12 +400,12 @@ static void cmd_env(uint32_t w)
             set_texwindow(w);
             break;
         case 0xE3:
-            st.clip_x0 = w & 0x3FF;
-            st.clip_y0 = (w >> 10) & psx_vram_ymask;
+            st.clip_x0 = (w & 0x3FF) + area_dx;
+            st.clip_y0 = ((w >> 10) & psx_vram_ymask) + area_dy;
             break;
         case 0xE4:
-            st.clip_x1 = w & 0x3FF;
-            st.clip_y1 = (w >> 10) & psx_vram_ymask;
+            st.clip_x1 = (w & 0x3FF) + area_dx;
+            st.clip_y1 = ((w >> 10) & psx_vram_ymask) + area_dy;
             break;
         case 0xE5:
             draw_ofs_x = (int32_t)(w << 21) >> 21;
@@ -525,6 +549,36 @@ void DrawOTag(u_long *p)
             break;
         }
     }
+    render_list(0);
+    drawsync_pending = 1;
+    psx_gpu_frame_drawn();
+}
+
+/* DrawOTag for the picture half a step before the one that p is of (tween.c) */
+void psx_draw_between(u_long *p)
+{
+    P_TAG *t = (P_TAG *)p;
+    uint32_t words[256];
+
+    render_list(1);
+    between = 1;
+    for (;;)
+    {
+        if (t->len != 0)
+        {
+            memcpy(words, (const uint32_t *)t + 1, t->len * 4);
+            made = (const uint32_t *)t + 1;
+            moved = words;
+            psx_tween_prim(t, words, t->len);
+            run_commands(words, t->len);
+        }
+        if (t->addr == PSX_PRIM_END)
+        {
+            break;
+        }
+        t = (P_TAG *)nextPrim(t);
+    }
+    between = 0;
     render_list(0);
     drawsync_pending = 1;
     psx_gpu_frame_drawn();

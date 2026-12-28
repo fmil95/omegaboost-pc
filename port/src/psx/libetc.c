@@ -86,6 +86,20 @@ int VSync(int mode)
     return 0;
 }
 
+/* until the blank after the one that the last VSync waited for, if it is not past; that VSync stays the last */
+void psx_etc_wait_one(void)
+{
+    uint32_t target = last_vsync + 1;
+    double t0 = psx_time();
+
+    psx_gpu_frame_drawn();
+    psx_park_until(reached, &target);
+    if (psx_trace_on)
+    {
+        trace_add(TR_WAIT, psx_time() - t0);
+    }
+}
+
 int VSyncCallback(void (*f)())
 {
     vsync_cb = (void (*)(void))f;

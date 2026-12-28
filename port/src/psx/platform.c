@@ -222,6 +222,10 @@ static void load_config(int argc, char **argv)
             {
                 render_hw = _stricmp(line + 9, "hardware") == 0;
             }
+            if (strncmp(line, "fps_limit=", 10) == 0)
+            {
+                psx_fps60 = atoi(line + 10) == 60;
+            }
             if (strncmp(line, "scale=", 6) == 0)
             {
                 render_scale = atoi(line + 6);
@@ -334,11 +338,12 @@ void psx_fit(int cw, int ch, int w, int h, int *vx, int *vy, int *vw, int *vh)
 
     if (psx_wide_w != 0 && w == psx_wide_w)
     {
-        /* made for this window: fills it but for a rounding error */
-        int off = abs(cw * h - ch * w);
+        /* made for this window: fills it but for a rounding error. Its 224 lines are as high as
+         * the 240 of a whole screen, as with a narrow view. */
+        int off = abs(cw * 240 - ch * w);
 
         aw = w;
-        ah = h;
+        ah = 240;
         fill = fill || off <= ch * w / 50;
     }
     *vw = cw;
@@ -1376,7 +1381,6 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
     load_config(argc, argv);
     psx_pad_init();
     /* Not there yet for this game, whatever omegaboost.ini says: the launcher does not let them be chosen */
-    horplus = 0;
     psx_opt_bilinear = psx_opt_filter = 0;
     psx_exact_draw = 0;
     wide_init();
@@ -1387,8 +1391,7 @@ PSXAPI int psx_main(int argc, char **argv, void (*game)(void), void *image)
         render_scale = (h + 239) / 240;
     }
     psx_exact_draw = render_init(render_hw, render_scale) && psx_exact_draw; /* the software renderer has no use for it */
-    psx_fps60 = 0; /* nor is this */
-    psx_exact_on = psx_exact_draw || psx_fps60; /* pictures between steps move what was drawn */
+    psx_exact_on = psx_exact_draw;
     if (psx_exact_on)
     {
         const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)module;

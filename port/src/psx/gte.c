@@ -40,6 +40,8 @@ typedef struct
     uint32_t flag;
     PsxExact exact[3]; /* SXY0..2 before rounding (exact.c) */
     int scale;         /* psx_exact_scale */
+    int shift;         /* psx_tween_shift */
+    const void *from[3]; /* where V0..2 were read from, or NULL (tween.c) */
     int tr_rest[3];    /* what the translation lost to rounding, in 4096ths (psx_exact_ldtr) */
 } Gte;
 
@@ -358,6 +360,16 @@ static __forceinline void rtp(int i, int sf, int last)
         e->scale = g.scale;
         e->ok = 1;
     }
+    if (psx_tween_rec)
+    {
+        double at[3];
+
+        for (r = 0; r < 3; r++)
+        {
+            at[r] = g.tr[r] + (p[r][0] + p[r][1] + p[r][2]) / 4096.0;
+        }
+        psx_tween_point(at, sxy_word(2), g.rt, g.tr, g.h, g.ofx / 65536.0, g.ofy / 65536.0, g.shift, g.from[i]);
+    }
     if (last)
     {
         int64_t m0 = (int64_t)g.dqb + (int64_t)g.dqa * div;
@@ -608,6 +620,7 @@ void psx_gte_op(unsigned long cmd)
 static void load_v(int i, const void *p)
 {
     const int16_t *s = (const int16_t *)p;
+    g.from[i] = p;
     g.v[i][0] = s[0];
     g.v[i][1] = s[1];
     g.v[i][2] = s[2];
@@ -649,6 +662,7 @@ void psx_gte_ldv01c(const void *v)
 void psx_gte_llv0(const void *v)
 {
     const int32_t *l = (const int32_t *)v;
+    g.from[0] = v;
     g.v[0][0] = (int16_t)l[0];
     g.v[0][1] = (int16_t)l[1];
     g.v[0][2] = (int16_t)l[2];
@@ -759,6 +773,7 @@ void psx_gte_SetColorMatrix(const void *m) { load_matrix(g.lcm, m); }
 void psx_gte_SetTransMatrix(const void *m)
 {
     const MATRIX *x = (const MATRIX *)m;
+    g.shift = 0;
     g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = x->t[0];
     g.tr[1] = x->t[1];
@@ -768,6 +783,7 @@ void psx_gte_SetTransMatrix(const void *m)
 void psx_gte_SetTransVector(const void *v)
 {
     const int32_t *l = (const int32_t *)v;
+    g.shift = 0;
     g.tr_rest[0] = g.tr_rest[1] = g.tr_rest[2] = 0;
     g.tr[0] = l[0];
     g.tr[1] = l[1];
@@ -975,6 +991,12 @@ void psx_exact_ldtr(const void *m, const void *v)
     }
 }
 
+/* the matrix just loaded, and what it places, are shifted right by so many bits */
+void psx_tween_shift(int shift)
+{
+    g.shift = shift;
+}
+
 /* the projection of what is PSX_EXACT_FIXED */
 static double fixed_h, fixed_x, fixed_y;
 
@@ -1150,6 +1172,7 @@ void psx_gte_mtc2(int r, unsigned long v)
     switch (r)
     {
         case 0: case 2: case 4:
+            g.from[r / 2] = NULL;
             g.v[r / 2][0] = (int16_t)v;
             g.v[r / 2][1] = (int16_t)(v >> 16);
             break;
@@ -1273,6 +1296,7 @@ void psx_gte_ctc2(int r, unsigned long v)
             set_matrix_word(g.rt, r, v);
             break;
         case 5: case 6: case 7:
+            g.shift = 0;
             g.tr[r - 5] = (int32_t)v;
             break;
         case 8: case 9: case 10: case 11: case 12:

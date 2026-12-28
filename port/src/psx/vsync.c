@@ -114,9 +114,9 @@ static DWORD WINAPI vsync_thread(LPVOID unused)
                     }
                     else
                     {
-                        psx_log("vsync: monitor at %.2f Hz, not a multiple of 60: the game's 30 frames a second "
+                        psx_log("vsync: monitor at %.2f Hz, not a multiple of 60: the game's %d frames a second "
                                 "cannot be shown evenly (choose a 60 Hz resolution)\n",
-                                rate);
+                                rate, psx_fps60 ? 60 : 30);
                     }
                 }
             }

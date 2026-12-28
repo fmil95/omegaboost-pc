@@ -141,7 +141,7 @@ extern int psx_opt_bilinear;  /* scaling=: 1 (bilinear) smooths the picture as i
 extern int psx_opt_filter;    /* filter=: 1 (bilinear) smooths textures (hardware renderer) */
 double psx_exact_plane(const PsxExact *a, const PsxExact *b, const PsxExact *c); /* gte.c */
 extern int psx_exact_on;      /* the exact positions of vertices are kept, with their depth (exact.c) */
-extern int psx_fps60;         /* fps_limit=60: pictures between the game's steps (not made yet) */
+extern int psx_fps60;         /* fps_limit=60: pictures between the game's steps (tween.c) */
 extern int psx_exact_draw;    /* stable_geometry=: 1 draws polygons from them */
 void psx_exact_init(const void *base, uint32_t size);
 void psx_exact_frame(void);
@@ -226,5 +226,14 @@ void psx_events_deliver(unsigned long desc, unsigned long spec);
 
 /* ---- gte.c ------------------------------------------------------------------- */
 void psx_gte_init(void);
+
+/* tween.c */
+extern int psx_tween_rec; /* the game draws a step, and what it projects is kept */
+void psx_tween_point(const double at[3], uint32_t word, const int16_t rt[3][3], const int32_t tr[3], int h, double x,
+    double y, int shift, const void *v);
+void psx_tween_prim(const void *prim, uint32_t *w, int len);
+void psx_draw_between(unsigned long *ot); /* libgpu.c */
+void psx_area_move(int dx, int dy);       /* libgpu.c */
+void psx_etc_wait_one(void);              /* libetc.c */
 
 #endif /* PSX_INTERNAL_H */

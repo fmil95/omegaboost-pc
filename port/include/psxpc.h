@@ -34,6 +34,32 @@ PSXAPI void psx_spu_transfer(int to_game, void *ram, unsigned int size, unsigned
 /* The number after `key=` in omegaboost.ini, or `fallback`. */
 PSXAPI int psx_setting(const char *key, int fallback);
 
+/* 60 pictures a second (tween.c). These do nothing without them. */
+PSXAPI int psx_tween_on(void);
+/* the program's memory, and the PS1's scratchpad in it */
+PSXAPI void psx_tween_memory(const void *image, unsigned int size, const void *scratch);
+/* Around the drawing of a step: its camera, a MATRIX whose t is where it is, and the heap. */
+PSXAPI void psx_tween_begin(const void *view, const void *heap, const void *heap_end);
+PSXAPI void psx_tween_end(void);
+PSXAPI void psx_tween_stop(void);
+/* A task is about to draw. */
+PSXAPI void psx_tween_task(const void *task, const void *draw);
+/* A task was made. */
+PSXAPI void psx_tween_new(const void *task);
+/* The matrix just loaded, and the points it is for, were shifted right by so many bits. */
+PSXAPI void psx_tween_shift(int shift);
+/* The link of a primitive that goes into an ordering table. */
+PSXAPI unsigned int psx_tween_link(const void *prim);
+/* The primitives between the two addresses are the HUD's. */
+PSXAPI void psx_tween_fixed(const void *from, const void *to);
+/* Shows a step's picture, `ot`, which was made for the environment made_for, and the one before it; psx_tween_wait does its second half. */
+PSXAPI void psx_tween_show(void *made_for, void *draw, void *display, void *draw2, void *display2, unsigned long *ot);
+PSXAPI void psx_tween_wait(void);
+
+/* Hor+: the width of the 3D view, 320 without, and where its two buffers are in VRAM. */
+PSXAPI int psx_wide_width(void);
+PSXAPI void psx_wide_buffer(int i, int *x, int *y);
+
 /* For each frame of a stage, after reading the pad: Escape pauses there, and the mouse can
  * pilot, unless it is paused (pad.c). */
 PSXAPI void psx_playing(int paused);

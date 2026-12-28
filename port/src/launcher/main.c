@@ -5,21 +5,23 @@
  * omegaboost.ini keys written here (the game reads them in platform.c):
  *   disc=PATH of the Omega Boost (USA) .cue or .bin, or of a folder with it: the disk
  *     folder next to the launcher at first (../psx/disc.c). Asked for when it is not found
- *   display=windowed | fullscreen | borderless
+ *   display=windowed | fullscreen | borderless | horplus: full screen, and wider in the levels
  *   resolution=WIDTHxHEIGHT@HZ
  *   renderer=software | hardware
+ *   fps_limit=30 | 60: the game's own steps, or a picture between every two of them too
  *   antialias=0 | 2 | 4 | 8: samples a pixel (hardware renderer)
  *   scale=0 (auto) | 1..8: the hardware renderer's internal resolution
  *   skip_intros=0 | 1 | 2: start with the intros, at the title, or in a zone
  *   first_step=0..16: that zone, as a step of the campaign (D_8001232C in the decomp's game.c)
+ *   continues=0..99: how many a new game has
  *   mouse_pilot=0 | 1: moving the mouse steers, like the directions (../psx/pad.c)
  *   mouse_invert=0 | 1: moving it up turns the ship down
  *   mouse_speed=5.0..10.0
  * and those of the controls (controls.c, ../psx/binds.c).
  *
- * Shown but not to be chosen, since the game cannot do them yet (platform.c): Hor+,
- * 60 FPS, bilinear scaling and filtering, Stable 3D. They are not written either, so
- * that they get their defaults when they are there.
+ * Shown but not to be chosen, since the game cannot do them yet (platform.c): bilinear
+ * scaling and filtering, Stable 3D. They are not written either, so that they get their
+ * defaults when they are there.
  * Every other line of the file is kept as it is.
  */
 #define WIN32_LEAN_AND_MEAN
@@ -61,13 +63,13 @@ enum
     ID_INVERT,
     ID_SPEED,
     ID_UPDATE,
-    ID_PLAY
+    ID_PLAY,
+    ID_CONTINUES
 };
 
 static const char *const display_keys[] = {"fullscreen", "horplus", "borderless", "windowed"};
-static const char *const display_names[] = {"Fullscreen", "Hor+ (not available yet)", "Borderless", "Windowed"};
+static const char *const display_names[] = {"Fullscreen", "Hor+", "Borderless", "Windowed"};
 #define DISPLAYS 4
-#define HOR_PLUS 1 /* cannot be chosen yet: update_display */
 static const char *const renderer_keys[] = {"software", "hardware"};
 static const char *const renderer_names[] = {"Software", "Direct3D 11"};
 static const char *const scaling_keys[] = {"nearest", "bilinear"};
@@ -103,10 +105,13 @@ static char exe_dir[MAX_PATH];
 #define SLOWEST 50
 #define FASTEST 100
 #define DEFAULT_DISPLAY 2 /* Borderless */
+#define CONTINUES 5
+#define MOST_CONTINUES 99
 #define TITLE "Omega Boost"
 
 static HWND display_box, resolution_box, fps_box, renderer_box, scale_box;
 static HWND dither_check, vsync_check, stable_check;
+static HWND continues_text, continues_spin;
 static HWND skip_box, level_box, mouse_check, invert_check, speed_label, speed_bar, speed_text;
 static HWND version_text, update_button, play_button;
 static int starting; /* the game was started and its window is not there yet */
@@ -215,6 +220,15 @@ static const char *picked(HWND box, const char *const *keys)
     return keys[i < 0 ? 0 : i];
 }
 
+/* what is in its box, or the game's own when that is empty */
+static int continues(void)
+{
+    BOOL bad = FALSE;
+    int n = (int)SendMessageA(continues_spin, UDM_GETPOS32, 0, (LPARAM)&bad);
+
+    return bad ? CONTINUES : n;
+}
+
 static int ini_save(const char *disc, const char *display, const char *resolution, const char *renderer,
                     const char *scale_key)
 {
@@ -235,7 +249,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
                 strncmp(line, "vsync=", 6) == 0 || strncmp(line, "antialias=", 10) == 0 ||
                 strncmp(line, "skip_intros=", 12) == 0 || strncmp(line, "first_step=", 11) == 0 ||
                 strncmp(line, "mouse_pilot=", 12) == 0 || strncmp(line, "mouse_invert=", 13) == 0 ||
-                strncmp(line, "mouse_speed=", 12) == 0)
+                strncmp(line, "mouse_speed=", 12) == 0 || strncmp(line, "fps_limit=", 10) == 0 ||
+                strncmp(line, "continues=", 10) == 0)
             {
                 continue;
             }
@@ -267,6 +282,8 @@ static int ini_save(const char *disc, const char *display, const char *resolutio
             resolution, renderer, scale_key, checked(dither_check), checked(vsync_check));
     fprintf(f, "antialias=%s\n", picked(antialias_box, antialias_keys));
     fprintf(f, "skip_intros=%s\nfirst_step=%s\n", picked(skip_box, skip_keys), picked(level_box, level_keys));
+    fprintf(f, "continues=%d\n", continues());
+    fprintf(f, "fps_limit=%s\n", fps_keys[SendMessageA(fps_box, CB_GETCURSEL, 0, 0) == 1]);
     fprintf(f, "mouse_pilot=%d\nmouse_invert=%d\nmouse_speed=%d.%d\n", checked(mouse_check), checked(invert_check),
             speed / 10, speed % 10);
     fclose(f);
@@ -316,7 +333,6 @@ static void update_enabled(void)
     /* the software renderer draws at the PS1's own resolution */
     EnableWindow(scale_box, SendMessageA(renderer_box, CB_GETCURSEL, 0, 0) == 1);
     /* not there yet, with any renderer */
-    EnableWindow(fps_box, FALSE);
     EnableWindow(scaling_box, FALSE);
     EnableWindow(filter_box, FALSE);
     EnableWindow(stable_check, FALSE);
@@ -342,22 +358,6 @@ static void show_speed(void)
     SetWindowTextA(speed_text, text);
 }
 
-/* Choosing Hor+ goes back to what there was. */
-static void update_display(void)
-{
-    static int before = DEFAULT_DISPLAY;
-    int i = (int)SendMessageA(display_box, CB_GETCURSEL, 0, 0);
-
-    if (i == HOR_PLUS)
-    {
-        SendMessageA(display_box, CB_SETCURSEL, before, 0);
-    }
-    else
-    {
-        before = i;
-    }
-}
-
 static void fill_controls(void)
 {
     char value[64];
@@ -371,8 +371,6 @@ static void fill_controls(void)
     }
     ini_get("display", value, sizeof(value));
     SendMessageA(display_box, CB_SETCURSEL, find_key(display_keys, DISPLAYS, value, DEFAULT_DISPLAY), 0);
-
-    update_display();
 
     memset(&cur, 0, sizeof(cur));
     cur.dmSize = sizeof(cur);
@@ -431,7 +429,7 @@ static void fill_controls(void)
     SendMessageA(scale_box, CB_SETCURSEL, find_key(scale_keys, 9, value, 0), 0); /* default: auto */
 
     /* what these will have, on what the game does now: keys that omegaboost.ini never has */
-    fill_box(fps_box, fps_names, fps_keys, 2, "", "30");
+    fill_box(fps_box, fps_names, fps_keys, 2, "fps_limit", "30");
     fill_box(scaling_box, scaling_names, scaling_keys, 2, "", "nearest");
     fill_box(filter_box, filter_names, filter_keys, 2, "", "off");
     fill_box(antialias_box, antialias_names, antialias_keys, 4, "antialias", "8");
@@ -443,6 +441,10 @@ static void fill_controls(void)
 
     fill_box(skip_box, skip_names, skip_keys, 3, "skip_intros", "0");
     fill_box(level_box, level_names, level_keys, LEVELS, "first_step", "1");
+    ini_get("continues", value, sizeof(value));
+    SendMessageA(continues_text, EM_SETLIMITTEXT, 2, 0);
+    SendMessageA(continues_spin, UDM_SETRANGE32, 0, MOST_CONTINUES);
+    SendMessageA(continues_spin, UDM_SETPOS32, 0, value[0] != 0 ? atoi(value) : CONTINUES); /* it keeps to its range */
     ini_get("mouse_pilot", value, sizeof(value));
     SendMessageA(mouse_check, BM_SETCHECK, atoi(value) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); /* default: off */
     ini_get("mouse_invert", value, sizeof(value));
@@ -671,7 +673,7 @@ static HWND add(HWND parent, const char *cls, const char *text, DWORD style, int
 }
 
 #define WIDTH   500
-#define HEIGHT  604
+#define HEIGHT  638
 #define GROUP_W (WIDTH - 24)
 
 static void create_controls(HWND hwnd)
@@ -710,7 +712,7 @@ static void create_controls(HWND hwnd)
     vsync_check = add(hwnd, "BUTTON", "VSync", BS_AUTOCHECKBOX | WS_TABSTOP, 190, y + 2, 100, 20, ID_VSYNC);
     dither_check = add(hwnd, "BUTTON", "Dithering", BS_AUTOCHECKBOX | WS_TABSTOP, 356, y + 2, 100, 20, ID_DITHER);
 
-    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, GROUP_W, 192, 0);
+    add(hwnd, "BUTTON", "Game", BS_GROUPBOX, 12, 360, GROUP_W, 226, 0);
     add(hwnd, "STATIC", "Controls", SS_LEFT, lx, 390, 90, 20, 0);
     add(hwnd, "BUTTON", "Keyboard and Mouse", BS_PUSHBUTTON | WS_TABSTOP, cx, 385, 174, 25, ID_KEYS);
     add(hwnd, "BUTTON", "Joystick", BS_PUSHBUTTON | WS_TABSTOP, cx + 182, 385, 174, 25, ID_JOYSTICK);
@@ -718,15 +720,19 @@ static void create_controls(HWND hwnd)
     skip_box = add(hwnd, "COMBOBOX", "", combo, cx, 420, cw, 200, ID_SKIP);
     add(hwnd, "STATIC", "Zone", SS_LEFT, lx, 458, 90, 20, 0);
     level_box = add(hwnd, "COMBOBOX", "", combo, cx, 454, cw, 340, ID_LEVEL);
-    mouse_check = add(hwnd, "BUTTON", "Pilot Omega Boost with Mouse", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 488, 210, 20, ID_MOUSE);
-    invert_check = add(hwnd, "BUTTON", "Invert Mouse controls", BS_AUTOCHECKBOX | WS_TABSTOP, 260, 488, 200, 20, ID_INVERT);
-    speed_label = add(hwnd, "STATIC", "Mouse Speed", SS_LEFT, lx, 518, 90, 20, 0);
-    speed_bar = add(hwnd, TRACKBAR_CLASSA, "", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, cx - 8, 514, cw - 40, 30, ID_SPEED);
-    speed_text = add(hwnd, "STATIC", "", SS_RIGHT, cx + cw - 44, 518, 44, 20, 0);
+    add(hwnd, "STATIC", "Continues", SS_LEFT, lx, 492, 90, 20, 0);
+    continues_text = add(hwnd, "EDIT", "", WS_BORDER | WS_TABSTOP | ES_NUMBER | ES_CENTER, cx, 488, 60, 24, ID_CONTINUES);
+    continues_spin = add(hwnd, UPDOWN_CLASSA, "", UDS_ALIGNRIGHT | UDS_SETBUDDYINT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0, 0);
+    SendMessageA(continues_spin, UDM_SETBUDDY, (WPARAM)continues_text, 0);
+    mouse_check = add(hwnd, "BUTTON", "Pilot Omega Boost with Mouse", BS_AUTOCHECKBOX | WS_TABSTOP, lx, 522, 210, 20, ID_MOUSE);
+    invert_check = add(hwnd, "BUTTON", "Invert Mouse controls", BS_AUTOCHECKBOX | WS_TABSTOP, 260, 522, 200, 20, ID_INVERT);
+    speed_label = add(hwnd, "STATIC", "Mouse Speed", SS_LEFT, lx, 552, 90, 20, 0);
+    speed_bar = add(hwnd, TRACKBAR_CLASSA, "", TBS_HORZ | TBS_AUTOTICKS | WS_TABSTOP, cx - 8, 548, cw - 40, 30, ID_SPEED);
+    speed_text = add(hwnd, "STATIC", "", SS_RIGHT, cx + cw - 44, 552, 44, 20, 0);
 
-    version_text = add(hwnd, "STATIC", PORT_VERSION, SS_LEFT | SS_NOPREFIX, 14, 574, 200, 18, 0);
-    update_button = add(hwnd, "BUTTON", "Update", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, 564, 90, 28, ID_UPDATE);
-    play_button = add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 102, 564, 90, 28, ID_PLAY);
+    version_text = add(hwnd, "STATIC", PORT_VERSION, SS_LEFT | SS_NOPREFIX, 14, 608, 200, 18, 0);
+    update_button = add(hwnd, "BUTTON", "Update", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 200, 598, 90, 28, ID_UPDATE);
+    play_button = add(hwnd, "BUTTON", "Play", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 102, 598, 90, 28, ID_PLAY);
     fill_controls();
 }
 
@@ -754,12 +760,6 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             switch (LOWORD(wp))
             {
-                case ID_DISPLAY:
-                    if (HIWORD(wp) == CBN_SELCHANGE)
-                    {
-                        update_display();
-                    }
-                    break;
                 case ID_RENDERER:
                 case ID_SKIP:
                     if (HIWORD(wp) == CBN_SELCHANGE)

@@ -134,7 +134,7 @@ static __inline void ob_divide(int a, int b)
 /* ---- the links of GPU packets (libgpu.h) ----
  * LWL and SWL at the third byte of a link: its 24 bits, from and to the top of
  * a word. */
-#define PRIM_ADDR(prim) psx_link(prim)
+#define PRIM_ADDR(prim) psx_tween_link(prim)
 #define LWL(dst, mem) ((dst) = *(u_long *)(&(mem) - 2) << 8)
 #define SWL(src, mem) (*(u_long *)(&(mem) - 2) = (*(u_long *)(&(mem) - 2) & 0xFF000000) | (u_long)(src) >> 8)
 
