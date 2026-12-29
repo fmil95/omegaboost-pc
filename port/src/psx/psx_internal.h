@@ -209,6 +209,7 @@ int psx_gpu_display(int *x, int *y, int *w, int *h, int *rgb24);
 
 /* ---- audio_out.c: starts the sound output thread ------------------------- */
 void psx_audio_start(void);
+void psx_audio_vblank(void); /* makes the sound up to this vertical blank */
 
 /* ---- pad.c --------------------------------------------------------------- */
 void psx_pad_key(int vk, int down);

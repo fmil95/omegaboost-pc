@@ -143,6 +143,7 @@ void psx_spu_read_back(void)
         return;
     }
     psx_spu_sync(); /* the keys that the game wrote just now: the driver writes its own over them */
+    psx_audio_vblank();
     for (i = 0; i < SPU_VOICES; i++)
     {
         regs[i * 8 + V_LEVEL] = (uint16_t)spu_voice_level(i);
