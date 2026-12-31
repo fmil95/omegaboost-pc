@@ -19,6 +19,7 @@ included here.
 - Fullscreen, borderless or in a window, in 4:3 (`pillarbox=0` in `omegaboost.ini` stretches
   it), from the launcher, which also has the controls
   (keyboard, mouse buttons and XInput controllers). The mouse can pilot too.
+- F12 saves a screenshot, a PNG as large as the window shows the game, in the `screenshots` folder next to it.
 - Bilinear scaling, and with Direct3D 11 bilinear filtering of the textures. Both are off at first.
 - Stable 3D, with Direct3D 11: models do not wobble and textures do not bend, as each corner keeps
   the exact place that the PS1 rounds (`port/src/psx/exact.c`). Off at first.
